@@ -78,18 +78,38 @@ jobs:
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -iE "Alias|SHA"
           echo "debug.keystore verified before APK build."
 
-      - name: Use Android 11 compatible JRuby runtime
+      - name: Set up Ruby for the official Ruboto Android JRuby patcher
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: false
+
+      - name: Build Android 11 compatible JRuby runtime with Ruboto 2 patch pipeline
         run: |
           set -euo pipefail
-          JRUBY_VERSION="9.4.16.1"
-          echo "Replacing JRuby 10.x (uses Java APIs unavailable on Android 11) with JRuby ${JRUBY_VERSION}."
-          rm -f libs/jruby-core-*.jar libs/jruby-stdlib-*.jar
-          curl --fail --location --retry 3 --output "libs/jruby-core-${JRUBY_VERSION}.jar" \
-            "https://repo.maven.apache.org/maven2/org/jruby/jruby-core/${JRUBY_VERSION}/jruby-core-${JRUBY_VERSION}.jar"
-          curl --fail --location --retry 3 --output "libs/jruby-stdlib-${JRUBY_VERSION}.jar" \
-            "https://repo.maven.apache.org/maven2/org/jruby/jruby-stdlib/${JRUBY_VERSION}/jruby-stdlib-${JRUBY_VERSION}.jar"
-          test -s "libs/jruby-core-${JRUBY_VERSION}.jar"
-          test -s "libs/jruby-stdlib-${JRUBY_VERSION}.jar"
+          RUBOTO_SRC="$RUNNER_TEMP/ruboto"
+          git clone --depth 1 https://github.com/Largo/ruboto.git "$RUBOTO_SRC"
+          cd "$RUBOTO_SRC"
+          gem install bundler --no-document
+          bundle install --jobs 4 --retry 3
+          cd "$GITHUB_WORKSPACE"
+
+          # Let Ruboto select JRuby 10 and apply its complete Android patch set
+          # using this app's minSdk=30. This replaces the old partial JRuby 9.4
+          # substitution and includes invoke shims, ClassValue/JDK backports,
+          # Android overrides, and pregenerated JRuby invokers.
+          BUNDLE_GEMFILE="$RUBOTO_SRC/Gemfile" bundle exec ruby \
+            -I"$RUBOTO_SRC/lib" "$RUBOTO_SRC/bin/ruboto" update jruby --force
+
+          CORE_JAR="$(find libs -maxdepth 1 -name 'jruby-core-*.jar' -print -quit)"
+          STDLIB_JAR="$(find libs -maxdepth 1 -name 'jruby-stdlib-*.jar' -print -quit)"
+          test -n "$CORE_JAR" && test -s "$CORE_JAR"
+          test -n "$STDLIB_JAR" && test -s "$STDLIB_JAR"
+          echo "Patched JRuby core: $CORE_JAR"
+          echo "JRuby stdlib: $STDLIB_JAR"
+          jar tf "$CORE_JAR" | grep -Fx 'org/ruboto/invoke/SwitchPoint.class'
+          jar tf "$CORE_JAR" | grep -Fx 'org/ruboto/compat/ClassValue.class'
+          jar tf "$CORE_JAR" | grep -Fx 'org/ruboto/invoke/Poly.class'
           ls -lh libs/jruby-*.jar
 
       - name: Audit project constraints (No Kotlin, No WebView/HTML/JS)
