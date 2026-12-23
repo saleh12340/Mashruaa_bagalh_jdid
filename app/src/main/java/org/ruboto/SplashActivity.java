@@ -137,7 +137,7 @@ public class SplashActivity extends Activity {
         if (error.getMessage() != null) details.append(": ").append(error.getMessage());
         StackTraceElement[] frames = error.getStackTrace();
         for (int i = 0; i < Math.min(frames.length, 12); i++) {
-            details.append("\\n").append(frames[i].toString());
+            details.append("\n").append(frames[i].toString());
         }
         try {
             java.io.File report = new java.io.File(getFilesDir(), "ruboto-startup-error.txt");
@@ -155,7 +155,7 @@ public class SplashActivity extends Activity {
         title.setTextSize(20);
         panel.addView(title);
         TextView message = new TextView(this);
-        message.setText("تم إيقاف التشغيل بسبب خطأ أثناء بدء التطبيق. أعد المحاولة بعد إرسال تقرير الخطأ للمطور.\\n\\n"
+        message.setText("تم إيقاف التشغيل بسبب خطأ أثناء بدء التطبيق. أعد المحاولة بعد إرسال تقرير الخطأ للمطور.\n\n"
                 + error.getClass().getSimpleName() + ": " + error.getMessage());
         message.setTextIsSelectable(true);
         panel.addView(message);

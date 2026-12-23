@@ -1,8 +1,10 @@
 [versions]
 agp = "9.1.1"
+desugarJdkLibs = "2.1.5"
 junit = "4.13.2"
 
 [libraries]
+desugar-jdk-libs-nio = { group = "com.android.tools", name = "desugar_jdk_libs_nio", version.ref = "desugarJdkLibs" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

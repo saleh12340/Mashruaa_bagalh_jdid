@@ -198,14 +198,21 @@ jobs:
             fi
           done
 
-          echo "CHECK 4/5: Kotlin bytecode audit"
+          echo "CHECK 4/5: Kotlin and un-desugared API 30 bytecode audit"
           "$DEXDUMP" -f "$APK_OUT" > apk_dexdump.txt
           if grep -Fq "Lkotlin/" apk_dexdump.txt; then
             echo "ERROR: Kotlin classes detected in APK DEX:"
             grep -F "Lkotlin/" apk_dexdump.txt | head -n 20 || true
             exit 1
           fi
-          echo "PASS: no Kotlin classes detected in APK DEX."
+          rm -rf /tmp/apk_dex_check && mkdir -p /tmp/apk_dex_check
+          unzip -q "$APK_OUT" 'classes*.dex' -d /tmp/apk_dex_check
+          if "$DEXDUMP" -d /tmp/apk_dex_check/classes*.dex | grep -qE "Ljava/util/(Collection|List|ArrayList|Set);\.toArray:\(Ljava/util/function/IntFunction;"; then
+            echo "ERROR: Un-desugared Java 11 Collection.toArray(IntFunction) found in APK DEX (would crash on Android 11 API 30)!"
+            exit 1
+          fi
+          rm -rf /tmp/apk_dex_check
+          echo "PASS: no Kotlin classes and no un-desugared Collection.toArray(IntFunction) in APK DEX."
 
           echo "CHECK 5/5: Final APK verification"
           echo "APK verification passed cleanly."
