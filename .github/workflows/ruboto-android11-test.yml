@@ -98,8 +98,10 @@ jobs:
           # using this app's minSdk=30. This replaces the old partial JRuby 9.4
           # substitution and includes invoke shims, ClassValue/JDK backports,
           # Android overrides, and pregenerated JRuby invokers.
-          BUNDLE_GEMFILE="$RUBOTO_SRC/Gemfile" bundle exec ruby \
-            -I"$RUBOTO_SRC/lib" "$RUBOTO_SRC/bin/ruboto" update jruby --force
+          # Run the Ruboto CLI outside Bundler's restricted gem environment.
+          # The CLI installs jruby-jars dynamically; bundle exec hides that gem
+          # from RubyGems activation even after the install succeeds.
+          ruby -I"$RUBOTO_SRC/lib" "$RUBOTO_SRC/bin/ruboto" update jruby --force
 
           CORE_JAR="$(find libs -maxdepth 1 -name 'jruby-core-*.jar' -print -quit)"
           STDLIB_JAR="$(find libs -maxdepth 1 -name 'jruby-stdlib-*.jar' -print -quit)"
