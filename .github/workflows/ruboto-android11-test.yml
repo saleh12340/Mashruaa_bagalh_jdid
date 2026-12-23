@@ -132,7 +132,7 @@ jobs:
           "$AAPT2" dump badging "$APK_OUT" > apk_badging.txt
           cat apk_badging.txt
           grep -Fq "package: name='com.ruboto.android11.test'" apk_badging.txt
-          grep -Fq "sdkVersion:'30'" apk_badging.txt
+          grep -Fq "minSdkVersion:'30'" apk_badging.txt
           grep -Fq "targetSdkVersion:'30'" apk_badging.txt
           grep -Fq "application-label:'Ruboto Ruby Test'" apk_badging.txt
           echo "PASS: package, label, minSdk 30 and targetSdk 30."
