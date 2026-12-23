@@ -88,6 +88,16 @@
 
 ---
 
+## التوافق مع التحديث فوق النسخة السابقة (In-Place Upgrade)
+
+المشروع مهيأ لقبول تثبيت الإصدارات الجديدة فوق النسخة المثبتة مسبقاً دون حذف البيانات:
+- **ثبات المعرّف**: بقاء `applicationId = "com.ruboto.android11.test"` ثابتاً.
+- **تصاعد رقم الإصدار**: يزداد `versionCode` تلقائياً في GitHub Actions عبر `GITHUB_RUN_NUMBER` (أو يدوياً محلياً عبر `-PappVersionCode=2 -PappVersionName=1.1`).
+- **ثبات مفتاح التوقيع**: يحتفظ سير العمل بنفس `debug.keystore` عبر GitHub Cache (أو عبر سر المستودع `ANDROID_DEBUG_KEYSTORE_BASE64` لضمان ثبات الشهادة بشكل دائم بين جميع الأجهزة والأزمنة).
+- **حفظ بيانات SQLite**: تتحقق طبقة `DatabaseManager` من `PRAGMA user_version` وتستخدم `CREATE TABLE IF NOT EXISTS` للحفاظ على السجلات السابقة أثناء الترقية.
+
+---
+
 ## تنبيه حول التحقق على الهاتف الفعلي
 
 - تم التحقق آلياً من صياغة وتشغيل نصوص Ruby عبر JRuby 10، واجتياز اختبارات `RubotoJRubyVerificationTest`، وبناء حزمة APK نظيفة متوافقة مع `minSdk=30` و`targetSdk=30` مع التأكد من خلوها التام من Kotlin وWebView وHTML/CSS/JS.

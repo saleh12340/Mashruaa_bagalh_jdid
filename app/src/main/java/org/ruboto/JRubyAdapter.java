@@ -165,9 +165,8 @@ public class JRubyAdapter {
     }
 
     private static void setSystemProperties(Context appContext) {
-        // Android reports java.specification.version as "1.6" but JRuby 10
-        // expects a simple integer (e.g. "11"). Override before JRuby loads.
-        System.setProperty("java.specification.version", "11");
+        // Android treats java.specification.version as read-only and ignores attempts to modify it.
+        // JRuby bytecode version is configured directly via jruby.bytecode.version below.
         System.setProperty("jruby.backtrace.style", "normal"); // normal raw full mri
         System.setProperty("jruby.bytecode.version", "11");
         // System.setProperty("jruby.compile.backend", "DALVIK");
@@ -222,6 +221,24 @@ public class JRubyAdapter {
 
     public static void setLocalVariableBehavior(LocalVariableBehavior val) {
         localVariableBehavior = val;
+    }
+
+    public static void cleanupCurrentThread() {
+        if (!initialized) {
+            return;
+        }
+        try {
+            org.jruby.Ruby runtime = org.jruby.Ruby.getGlobalRuntime();
+            if (runtime != null) {
+                org.jruby.internal.runtime.ThreadService ts = runtime.getThreadService();
+                org.jruby.runtime.ThreadContext ctx = ts.getCurrentContext();
+                if (ctx != null) {
+                    ts.unregisterCurrentThread(ctx);
+                }
+            }
+        } catch (Throwable t) {
+            Log.e("Error cleaning up JRuby thread context: " + t.getMessage());
+        }
     }
 
     // Private methods

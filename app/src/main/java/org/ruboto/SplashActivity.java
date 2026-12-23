@@ -95,23 +95,27 @@ public class SplashActivity extends Activity {
         showProgress();
         new Thread(new Runnable() {
             public void run() {
-                final boolean jrubyOk = JRubyAdapter.setUpJRuby(SplashActivity.this);
-                if (jrubyOk) {
-                    Log.d("SplashActivity onResume: JRuby OK");
-                    preloadUserActivityScript();
-                    startUserActivity();
-                } else {
-                    runOnUiThread(new Runnable() {
-                        public void run() {
-                            Toast.makeText(SplashActivity.this, "Failed to initialize Ruboto Core.", Toast.LENGTH_LONG).show();
-                            try {
-                                TextView textView = (TextView) findViewById(android.R.id.text1);
-                                textView.setText("Woops!  Ruboto failed to initialize properly!  I am not sure how to proceed from here.  If you can, please file an error report at http://ruboto.org/");
-                            } catch (Exception e) {
+                try {
+                    final boolean jrubyOk = JRubyAdapter.setUpJRuby(SplashActivity.this);
+                    if (jrubyOk) {
+                        Log.d("SplashActivity onResume: JRuby OK");
+                        preloadUserActivityScript();
+                        startUserActivity();
+                    } else {
+                        runOnUiThread(new Runnable() {
+                            public void run() {
+                                Toast.makeText(SplashActivity.this, "Failed to initialize Ruboto Core.", Toast.LENGTH_LONG).show();
+                                try {
+                                    TextView textView = (TextView) findViewById(android.R.id.text1);
+                                    textView.setText("Woops!  Ruboto failed to initialize properly!  I am not sure how to proceed from here.  If you can, please file an error report at http://ruboto.org/");
+                                } catch (Exception e) {
+                                }
+                                hideProgress();
                             }
-                            hideProgress();
-                        }
-                    });
+                        });
+                    }
+                } finally {
+                    JRubyAdapter.cleanupCurrentThread();
                 }
             }
         }).start();

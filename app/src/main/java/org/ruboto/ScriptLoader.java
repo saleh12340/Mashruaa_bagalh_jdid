@@ -111,6 +111,8 @@ public class ScriptLoader {
                         Log.d("Preload took " + (System.currentTimeMillis() - loadStart) + "ms");
                     } catch (Throwable e) {
                         failure[0] = e;
+                    } finally {
+                        JRubyAdapter.cleanupCurrentThread();
                     }
                 }
             }, "ScriptLoader preload for " + rubyClassName, 128 * 1024);
@@ -180,9 +182,13 @@ public class ScriptLoader {
                             Thread t = new Thread(null, new Runnable(){
                                 public void run() {
                                     long loadStart = System.currentTimeMillis();
-                                    JRubyAdapter.setScriptFilename(rubyScript.getAbsolutePath());
-                                    JRubyAdapter.runScriptlet(script);
-                                    Log.d("Script load took " + (System.currentTimeMillis() - loadStart) + "ms");
+                                    try {
+                                        JRubyAdapter.setScriptFilename(rubyScript.getAbsolutePath());
+                                        JRubyAdapter.runScriptlet(script);
+                                        Log.d("Script load took " + (System.currentTimeMillis() - loadStart) + "ms");
+                                    } finally {
+                                        JRubyAdapter.cleanupCurrentThread();
+                                    }
                                 }
                             }, "ScriptLoader for " + rubyClass, 128 * 1024);
                             try {

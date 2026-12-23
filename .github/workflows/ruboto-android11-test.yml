@@ -25,18 +25,43 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK (platform-tools without legacy tools)
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
-      - name: Install Android 11 (API 30) and Compile SDK 36
+      - name: Install Android 11 (API 30), Compile SDK 36, and Build Tools 35.0.0
         run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "ERROR: Neither ANDROID_SDK_ROOT nor ANDROID_HOME is set after setup-android."
+            exit 1
+          fi
+          echo "Using Android SDK root: $SDK_ROOT"
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-36" "platforms;android-30" "build-tools;35.0.0"
+          sdkmanager "platforms;android-30" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0"
+          echo "Installed SDK packages:"
+          sdkmanager --list_installed
 
-      - name: Set Gradle Wrapper permissions and ephemeral debug keystore
+      - name: Restore stable debug.keystore for upgrade-compatible signing
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: ruboto2-stable-debug-keystore-v1
+
+      - name: Set Gradle Wrapper permissions and prepare persistent debug.keystore
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
         run: |
+          set -euo pipefail
           chmod +x gradlew
-          if [ ! -f debug.keystore ]; then
+          ./gradlew --version
+          if [ -n "${ANDROID_DEBUG_KEYSTORE_BASE64:-}" ]; then
+            echo "Decoding permanent debug.keystore from ANDROID_DEBUG_KEYSTORE_BASE64 secret..."
+            echo "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            echo "Generating initial debug.keystore (will be cached for future upgrade builds)..."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -46,7 +71,12 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+          else
+            echo "Reusing cached debug.keystore so APK upgrades install over previous versions."
           fi
+          test -s debug.keystore
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -iE "Alias|SHA"
+          echo "debug.keystore verified before APK build."
 
       - name: Audit project constraints (No Kotlin, No WebView/HTML/JS)
         run: |
@@ -71,34 +101,43 @@ jobs:
           java -cp "libs/*" org.jruby.Main test/ruby/run_tests.rb
 
       - name: Run Gradle tests and clean Debug APK build
-        run: ./gradlew clean testDebugUnitTest assembleDebug --no-daemon --stacktrace
+        run: |
+          set -euo pipefail
+          ./gradlew clean testDebugUnitTest assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-build.log
 
       - name: Verify APK output, Android 11 manifest settings, and embedded Ruby/JRuby
+        if: success()
         run: |
           set -euo pipefail
           APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
           APK_OUT="Ruboto2-Android11-Test.apk"
           if [ ! -f "$APK_SRC" ]; then
             echo "ERROR: Expected APK not found at $APK_SRC"
+            find app/build -maxdepth 4 2>/dev/null || true
             exit 1
           fi
 
           cp "$APK_SRC" "$APK_OUT"
           ls -lh "$APK_OUT"
+          stat -c 'APK exact size: %s bytes' "$APK_OUT"
 
-          AAPT2="${ANDROID_HOME}/build-tools/35.0.0/aapt2"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          AAPT2="${SDK_ROOT}/build-tools/35.0.0/aapt2"
+          DEXDUMP="${SDK_ROOT}/build-tools/35.0.0/dexdump"
+          APKSIGNER="${SDK_ROOT}/build-tools/35.0.0/apksigner"
+
           "$AAPT2" dump badging "$APK_OUT" | tee apk_badging.txt
           grep -q "package: name='com.ruboto.android11.test'" apk_badging.txt
           grep -q "sdkVersion:'30'" apk_badging.txt
           grep -q "targetSdkVersion:'30'" apk_badging.txt
           grep -q "application-label:'Ruboto Ruby Test'" apk_badging.txt
+          "$APKSIGNER" verify --print-certs "$APK_OUT" | tee apk_certs.txt
 
           unzip -l "$APK_OUT" | grep -q "ruboto_ruby_test_activity.rb"
           unzip -l "$APK_OUT" | grep -q "saved_records_activity.rb"
           unzip -l "$APK_OUT" | grep -q "database_manager.rb"
           unzip -l "$APK_OUT" | grep -q "META-INF/jruby.home"
 
-          DEXDUMP="${ANDROID_HOME}/build-tools/35.0.0/dexdump"
           if "$DEXDUMP" -f "$APK_OUT" | grep -q "Lkotlin/"; then
             echo "ERROR: Kotlin classes detected inside APK DEX!"
             exit 1
@@ -113,12 +152,32 @@ jobs:
           path: Ruboto2-Android11-Test.apk
           if-no-files-found: error
 
+      - name: Print diagnostic logs on failure
+        if: failure()
+        run: |
+          echo "=== CI FAILURE DIAGNOSTICS ==="
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+          java -version 2>&1 || true
+          sdkmanager --list_installed 2>&1 || true
+          ls -la debug.keystore app/build/outputs/apk/debug/ 2>&1 || true
+          if [ -d app/build/test-results ]; then
+            echo "=== TEST RESULT XMLS ==="
+            find app/build/test-results -name '*.xml' -exec head -n 80 {} + 2>&1 || true
+          fi
+          if [ -f gradle-build.log ]; then
+            echo "=== GRADLE BUILD LOG TAIL ==="
+            tail -n 120 gradle-build.log
+          fi
+
       - name: Upload build and test logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: ruboto-build-failure-logs
           path: |
+            gradle-build.log
+            apk_badging.txt
             app/build/reports/
             app/build/test-results/
             app/build/outputs/logs/

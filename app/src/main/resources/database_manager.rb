@@ -3,6 +3,7 @@ require 'app_metrics'
 class DatabaseManager
   DB_NAME = 'ruboto_android11_test.db'.freeze
   TABLE_NAME = 'test_entries'.freeze
+  DB_SCHEMA_VERSION = 1
 
   def initialize(context_or_adapter)
     @adapter = if context_or_adapter.respond_to?(:execute_sql)
@@ -14,6 +15,7 @@ class DatabaseManager
   end
 
   def ensure_schema!
+    current_version = @adapter.query_scalar('PRAGMA user_version').to_i
     @adapter.execute_sql(<<~SQL)
       CREATE TABLE IF NOT EXISTS #{TABLE_NAME} (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -21,6 +23,9 @@ class DatabaseManager
         saved_at TEXT NOT NULL
       )
     SQL
+    if current_version < DB_SCHEMA_VERSION
+      @adapter.execute_sql("PRAGMA user_version = #{DB_SCHEMA_VERSION}")
+    end
   end
 
   def insert_entry(raw_name)

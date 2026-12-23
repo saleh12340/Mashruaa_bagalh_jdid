@@ -10,12 +10,16 @@ class InMemorySqliteTestAdapter
     @rows = []
     @next_id = 1
     @schema_created = false
+    @user_version = 0
   end
 
-  attr_reader :schema_created
+  attr_reader :schema_created, :user_version
 
   def execute_sql(sql)
     @schema_created = true if sql.include?('CREATE TABLE')
+    if sql =~ /PRAGMA\s+user_version\s*=\s*(\d+)/i
+      @user_version = Regexp.last_match(1).to_i
+    end
   end
 
   def insert_row(_table, values)
@@ -33,7 +37,9 @@ class InMemorySqliteTestAdapter
     @rows.reverse.map(&:dup)
   end
 
-  def query_scalar(_sql)
+  def query_scalar(sql)
+    return @user_version if sql.include?('PRAGMA user_version')
+
     @rows.size
   end
 
@@ -56,6 +62,7 @@ assert_true(AppMetrics.format_ms(nil) == 'غير مقاس بعد', 'nil metric f
 adapter = InMemorySqliteTestAdapter.new
 db = DatabaseManager.new(adapter)
 assert_true(adapter.schema_created, 'SQLite schema must be created on init')
+assert_true(adapter.user_version == 1, 'SQLite schema version must be recorded in PRAGMA user_version')
 
 begin
   db.insert_entry('   ')

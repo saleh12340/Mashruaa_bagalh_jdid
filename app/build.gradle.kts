@@ -10,8 +10,11 @@ android {
     applicationId = "com.ruboto.android11.test"
     minSdk = 30
     targetSdk = 30
-    versionCode = 1
-    versionName = "1.0"
+    val propVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()
+    val ciRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()
+    versionCode = propVersionCode ?: ciRunNumber ?: 1
+    versionName = providers.gradleProperty("appVersionName").orNull
+      ?: if (ciRunNumber != null) "1.0.$ciRunNumber" else "1.0"
     multiDexEnabled = true
   }
 
