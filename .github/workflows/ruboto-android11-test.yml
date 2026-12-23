@@ -187,8 +187,13 @@ jobs:
           unzip -Z1 "$APK_OUT" > apk_entries.txt
           for required in \
             "ruboto_ruby_test_activity.rb" \
+            "settings_activity.rb" \
+            "diagnostics_activity.rb" \
+            "section_status_activity.rb" \
             "saved_records_activity.rb" \
             "database_manager.rb" \
+            "ui_theme.rb" \
+            "res/font/amiri.ttf" \
             "META-INF/jruby.home"; do
             if grep -Fq "$required" apk_entries.txt; then
               echo "PASS: found $required"

@@ -60,9 +60,13 @@ public class RubotoJRubyVerificationTest {
         List<String> scripts = Arrays.asList(
                 "environment.rb",
                 "app_metrics.rb",
+                "ui_theme.rb",
                 "ruby_runtime_probe.rb",
                 "database_manager.rb",
                 "ruboto_ruby_test_activity.rb",
+                "settings_activity.rb",
+                "diagnostics_activity.rb",
+                "section_status_activity.rb",
                 "saved_records_activity.rb"
         );
 

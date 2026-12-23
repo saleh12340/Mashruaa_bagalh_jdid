@@ -7,6 +7,10 @@ module AppMetrics
   @last_sqlite_write_ms = nil
   @last_sqlite_read_ms = nil
   @last_probe_ms = nil
+  @db_init_ms = nil
+  @db_integrity_ok = nil
+  @last_error = nil
+  @last_success = nil
 
   class << self
     def monotonic_ms
@@ -27,6 +31,7 @@ module AppMetrics
           @process_start_ms ||= Java::android.os.Process.getStartElapsedRealtime
           @app_start_to_jruby_ms ||= [@jruby_ready_ms - @process_start_ms, 0].max
         end
+        @last_success ||= "#{now_stamp} • جاهزية محرك Ruby #{RUBY_VERSION} (JRuby)"
         @jruby_ready_ms
       end
     end
@@ -49,6 +54,30 @@ module AppMetrics
       @mutex.synchronize { @last_probe_ms = ms }
     end
 
+    def record_db_init(ms, integrity_ok)
+      @mutex.synchronize do
+        @db_init_ms = ms
+        @db_integrity_ok = integrity_ok ? true : false
+      end
+    end
+
+    def record_error(context_label, error_or_message)
+      msg = if error_or_message.respond_to?(:message)
+              "#{error_or_message.class}: #{error_or_message.message}"
+            else
+              error_or_message.to_s
+            end
+      @mutex.synchronize do
+        @last_error = "#{now_stamp} • #{context_label}: #{msg}"
+      end
+    end
+
+    def record_success(message)
+      @mutex.synchronize do
+        @last_success = "#{now_stamp} • #{message}"
+      end
+    end
+
     def snapshot
       @mutex.synchronize do
         {
@@ -56,7 +85,12 @@ module AppMetrics
           first_screen_ms: @first_screen_ms,
           last_sqlite_write_ms: @last_sqlite_write_ms,
           last_sqlite_read_ms: @last_sqlite_read_ms,
-          last_probe_ms: @last_probe_ms
+          last_probe_ms: @last_probe_ms,
+          db_init_ms: @db_init_ms,
+          db_integrity_ok: @db_integrity_ok,
+          last_error: @last_error,
+          last_success: @last_success,
+          jruby_ready: !@jruby_ready_ms.nil?
         }
       end
     end
@@ -80,7 +114,19 @@ module AppMetrics
         @last_sqlite_write_ms = nil
         @last_sqlite_read_ms = nil
         @last_probe_ms = nil
+        @db_init_ms = nil
+        @db_integrity_ok = nil
+        @last_error = nil
+        @last_success = nil
       end
+    end
+
+    private
+
+    def now_stamp
+      Time.now.strftime('%H:%M:%S')
+    rescue StandardError
+      '00:00:00'
     end
   end
 end
