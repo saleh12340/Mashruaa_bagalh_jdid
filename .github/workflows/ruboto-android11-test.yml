@@ -1,0 +1,126 @@
+name: Ruboto2 Android 11 Test CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 11 (API 30) and Compile SDK 36
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "platforms;android-30" "build-tools;35.0.0"
+
+      - name: Set Gradle Wrapper permissions and ephemeral debug keystore
+        run: |
+          chmod +x gradlew
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Audit project constraints (No Kotlin, No WebView/HTML/JS)
+        run: |
+          set -euo pipefail
+          if find app/src -type f \( -name '*.kt' -o -name '*.kts' -o -name '*.html' -o -name '*.css' -o -name '*.js' \) | grep -q .; then
+            echo "ERROR: Forbidden Kotlin or Web UI source files found in app/src!"
+            exit 1
+          fi
+          if grep -rnE "WebView|androidx\.compose|kotlinx" app/src/ build.gradle.kts app/build.gradle.kts gradle/libs.versions.toml; then
+            echo "ERROR: Forbidden WebView/Compose/Kotlin reference found!"
+            exit 1
+          fi
+          echo "Constraint audit passed: pure Ruboto/JRuby Android project."
+
+      - name: Run Ruby syntax checks and unit tests via bundled JRuby
+        run: |
+          set -euo pipefail
+          for f in app/src/main/resources/*.rb test/ruby/run_tests.rb; do
+            echo "Syntax check: $f"
+            java -cp "libs/*" org.jruby.Main -c "$f"
+          done
+          java -cp "libs/*" org.jruby.Main test/ruby/run_tests.rb
+
+      - name: Run Gradle tests and clean Debug APK build
+        run: ./gradlew clean testDebugUnitTest assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK output, Android 11 manifest settings, and embedded Ruby/JRuby
+        run: |
+          set -euo pipefail
+          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+          APK_OUT="Ruboto2-Android11-Test.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "ERROR: Expected APK not found at $APK_SRC"
+            exit 1
+          fi
+
+          cp "$APK_SRC" "$APK_OUT"
+          ls -lh "$APK_OUT"
+
+          AAPT2="${ANDROID_HOME}/build-tools/35.0.0/aapt2"
+          "$AAPT2" dump badging "$APK_OUT" | tee apk_badging.txt
+          grep -q "package: name='com.ruboto.android11.test'" apk_badging.txt
+          grep -q "sdkVersion:'30'" apk_badging.txt
+          grep -q "targetSdkVersion:'30'" apk_badging.txt
+          grep -q "application-label:'Ruboto Ruby Test'" apk_badging.txt
+
+          unzip -l "$APK_OUT" | grep -q "ruboto_ruby_test_activity.rb"
+          unzip -l "$APK_OUT" | grep -q "saved_records_activity.rb"
+          unzip -l "$APK_OUT" | grep -q "database_manager.rb"
+          unzip -l "$APK_OUT" | grep -q "META-INF/jruby.home"
+
+          DEXDUMP="${ANDROID_HOME}/build-tools/35.0.0/dexdump"
+          if "$DEXDUMP" -f "$APK_OUT" | grep -q "Lkotlin/"; then
+            echo "ERROR: Kotlin classes detected inside APK DEX!"
+            exit 1
+          fi
+          echo "APK verification passed cleanly."
+
+      - name: Upload Ruboto2-Android11-Test APK artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ruboto2-Android11-Test
+          path: Ruboto2-Android11-Test.apk
+          if-no-files-found: error
+
+      - name: Upload build and test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ruboto-build-failure-logs
+          path: |
+            app/build/reports/
+            app/build/test-results/
+            app/build/outputs/logs/
+            build/reports/
+          if-no-files-found: ignore

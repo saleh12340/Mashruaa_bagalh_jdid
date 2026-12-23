@@ -1,0 +1,33 @@
+# Gradle & Android build artifacts
+*.iml
+.gradle/
+.kotlin/
+/build/
+app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+apk_badging.txt
+*.apk
+*.ap_
+*.aab
+
+# IDE files
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+
+# Local environment, secrets, and keystores
+local.properties
+/local.properties
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+debug.keystore
+.android-preview/

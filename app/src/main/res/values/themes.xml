@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.RubotoRubyTest" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorBackground">#F5F7FA</item>
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:statusBarColor">#1E6FEB</item>
+        <item name="android:navigationBarColor">#F5F7FA</item>
+    </style>
+</resources>
