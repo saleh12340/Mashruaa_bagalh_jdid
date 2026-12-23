@@ -48,7 +48,7 @@ public class ScriptLoader {
     */
     public static boolean isCalledFromJRuby() {
         StackTraceElement[] stackTraceElements = Thread.currentThread().getStackTrace();
-        int maxLookBack = Math.min(8, stackTraceElements.length);
+        int maxLookBack = Math.min(16, stackTraceElements.length);
         for(int i = 0; i < maxLookBack ; i++){
             if (stackTraceElements[i].getClassName().startsWith("org.jruby.javasupport.JavaMethod")) {
                 return true;
@@ -115,7 +115,7 @@ public class ScriptLoader {
                         JRubyAdapter.cleanupCurrentThread();
                     }
                 }
-            }, "ScriptLoader preload for " + rubyClassName, 128 * 1024);
+            }, "ScriptLoader preload for " + rubyClassName, 1024 * 1024);
             t.start();
             t.join();
             if (failure[0] != null) {
@@ -178,7 +178,7 @@ public class ScriptLoader {
                             JRubyAdapter.runScriptlet(component.getScriptInfo().getRubyClassName() + " = $" + component.getScriptInfo().getRubyClassName());
                             // EMXIF
 
-                            // FIXME(uwe):  Collect these threads in a ThreadGroup ?
+                            final Throwable[] failure = new Throwable[1];
                             Thread t = new Thread(null, new Runnable(){
                                 public void run() {
                                     long loadStart = System.currentTimeMillis();
@@ -186,14 +186,19 @@ public class ScriptLoader {
                                         JRubyAdapter.setScriptFilename(rubyScript.getAbsolutePath());
                                         JRubyAdapter.runScriptlet(script);
                                         Log.d("Script load took " + (System.currentTimeMillis() - loadStart) + "ms");
+                                    } catch (Throwable e) {
+                                        failure[0] = e;
                                     } finally {
                                         JRubyAdapter.cleanupCurrentThread();
                                     }
                                 }
-                            }, "ScriptLoader for " + rubyClass, 128 * 1024);
+                            }, "ScriptLoader for " + rubyClass, 1024 * 1024);
                             try {
                                 t.start();
                                 t.join();
+                                if (failure[0] != null) {
+                                    throw new RuntimeException("Failed loading " + component.getScriptInfo().getScriptName(), failure[0]);
+                                }
                                 clearMethodCache();
                             } catch(InterruptedException ie) {
                                 Thread.currentThread().interrupt();

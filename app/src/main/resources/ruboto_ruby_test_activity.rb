@@ -98,9 +98,9 @@ class RubotoRubyTestActivity
     super
     @saved_scroll_y = bundle ? bundle.getInt('scroll_y', 0) : 0
     initialize_app_and_render
-  rescue StandardError => e
+  rescue Exception => e
     AppMetrics.record_error('RubotoRubyTestActivity.onCreate', e)
-    render_startup_error(e.message)
+    render_startup_error("#{e.class}: #{e.message}")
   end
 
   def onResume
@@ -153,7 +153,7 @@ class RubotoRubyTestActivity
     @store_name = @db.get_setting('store_name', DatabaseManager::DEFAULT_SETTINGS['store_name'])
     setTitle(@store_name)
     @store_title_view.setText(@store_name) if @store_title_view
-  rescue StandardError => e
+  rescue Exception => e
     AppMetrics.record_error('RubotoRubyTestActivity.refresh_store_header', e)
   end
 
@@ -259,8 +259,7 @@ class RubotoRubyTestActivity
       focusable: true,
       minimum_height: UiTheme.dp(self, 62),
       padding: [UiTheme.dp(self, 12), UiTheme.dp(self, 10), UiTheme.dp(self, 12), UiTheme.dp(self, 10)],
-      layout: { width: :match_parent, height: :wrap_content, margins: [0, 0, 0, UiTheme.dp(self, 8)] },
-      on_click_listener: proc { open_section(sec[:key]) }
+      layout: { width: :match_parent, height: :wrap_content, margins: [0, 0, 0, UiTheme.dp(self, 8)] }
     ) do
       badge_tv = text_view(
         text: sec[:badge],
@@ -314,6 +313,7 @@ class RubotoRubyTestActivity
     border_color = sec[:featured] ? UiTheme::PRIMARY_BLUE : UiTheme::CARD_BORDER
     row.setBackground(UiTheme.rounded_drawable(self, bg_color, 14, border_color, 1))
     UiTheme.style_rtl(row, false)
+    UiTheme.bind_click(row, self) { open_section(sec[:key]) }
   end
 
   def build_footer_diagnostics_row
@@ -323,34 +323,34 @@ class RubotoRubyTestActivity
       text_size: 13.0,
       all_caps: false,
       min_height: UiTheme.dp(self, 48),
-      layout: { width: :match_parent, height: :wrap_content, margins: [0, UiTheme.dp(self, 8), 0, 0] },
-      on_click_listener: proc { open_diagnostics }
+      layout: { width: :match_parent, height: :wrap_content, margins: [0, UiTheme.dp(self, 8), 0, 0] }
     )
     diag_btn.setBackground(UiTheme.rounded_drawable(self, UiTheme::ACCENT_BG, 12, UiTheme::CARD_BORDER, 1))
     UiTheme.apply_font(diag_btn, self, false)
     UiTheme.style_rtl(diag_btn)
+    UiTheme.bind_click(diag_btn, self) { open_diagnostics }
   end
 
   def open_section(section_key)
     if section_key == 'settings'
-      start_ruboto_activity('SettingsActivity', script: 'settings_activity.rb')
+      UiTheme.launch_activity(self, Java::ComRubotoAndroid11Test::SettingsActivity)
     else
-      start_ruboto_activity(
-        'SectionStatusActivity',
-        script: 'section_status_activity.rb',
-        extras: { 'section_key' => section_key.to_s }
+      UiTheme.launch_activity(
+        self,
+        Java::ComRubotoAndroid11Test::SectionStatusActivity,
+        { 'section_key' => section_key.to_s }
       )
     end
-  rescue StandardError => e
+  rescue Exception => e
     AppMetrics.record_error("RubotoRubyTestActivity.open_section(#{section_key})", e)
-    toast("تعذر فتح القسم: #{e.message}")
+    UiTheme.show_error_dialog(self, 'تعذر فتح القسم', e)
   end
 
   def open_diagnostics
-    start_ruboto_activity('DiagnosticsActivity', script: 'diagnostics_activity.rb')
-  rescue StandardError => e
+    UiTheme.launch_activity(self, Java::ComRubotoAndroid11Test::DiagnosticsActivity)
+  rescue Exception => e
     AppMetrics.record_error('RubotoRubyTestActivity.open_diagnostics', e)
-    toast("تعذر فتح التشخيص الداخلي: #{e.message}")
+    UiTheme.show_error_dialog(self, 'تعذر فتح التشخيص الداخلي', e)
   end
 
   def render_startup_error(message)
@@ -390,12 +390,12 @@ class RubotoRubyTestActivity
           text_size: 15.0,
           all_caps: false,
           min_height: UiTheme.dp(self, 48),
-          layout: { width: :match_parent, height: :wrap_content },
-          on_click_listener: proc { retry_startup }
+          layout: { width: :match_parent, height: :wrap_content }
         )
         retry_btn.setBackground(UiTheme.rounded_drawable(self, UiTheme::PRIMARY_BLUE, 12))
         UiTheme.apply_font(retry_btn, self, true)
         UiTheme.style_rtl(retry_btn)
+        UiTheme.bind_click(retry_btn, self) { retry_startup }
       end
       card.setBackground(UiTheme.rounded_drawable(self, UiTheme::CARD_WHITE, 16, UiTheme::RED_MAIN, 1))
       UiTheme.style_rtl(card, false)
@@ -406,8 +406,8 @@ class RubotoRubyTestActivity
 
   def retry_startup
     initialize_app_and_render
-  rescue StandardError => e
+  rescue Exception => e
     AppMetrics.record_error('RubotoRubyTestActivity.retry_startup', e)
-    render_startup_error(e.message)
+    render_startup_error("#{e.class}: #{e.message}")
   end
 end

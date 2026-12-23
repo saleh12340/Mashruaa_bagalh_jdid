@@ -15,9 +15,9 @@ class SettingsActivity
     load_initial_state(bundle)
     build_ui
     refresh_toggles
-  rescue StandardError => e
+  rescue Exception => e
     AppMetrics.record_error('SettingsActivity.onCreate', e)
-    toast("حدث خطأ في الإعدادات: #{e.message}")
+    UiTheme.show_error_dialog(self, 'خطأ في الإعدادات', e)
   end
 
   def onSaveInstanceState(out_state)
@@ -116,11 +116,11 @@ class SettingsActivity
         all_caps: false,
         min_height: UiTheme.dp(self, 48),
         padding: [UiTheme.dp(self, 16), UiTheme.dp(self, 8), UiTheme.dp(self, 16), UiTheme.dp(self, 8)],
-        layout: { width: :wrap_content, height: :wrap_content },
-        on_click_listener: proc { finish }
+        layout: { width: :wrap_content, height: :wrap_content }
       )
       back_btn.setBackground(UiTheme.rounded_drawable(self, UiTheme::PRIMARY_BLUE, 10))
       UiTheme.apply_font(back_btn, self, true)
+      UiTheme.bind_click(back_btn, self) { finish }
     end
     header.setBackground(UiTheme.rounded_drawable(self, UiTheme::DARK_BLUE, 16))
     UiTheme.style_rtl(header, false)
@@ -146,20 +146,20 @@ class SettingsActivity
           text_size: 14.0,
           all_caps: false,
           min_height: UiTheme.dp(self, 48),
-          layout: { width: 0, height: :wrap_content, weight: 1.0, margins: [0, 0, UiTheme.dp(self, 8), 0] },
-          on_click_listener: proc { select_paper('58mm') }
+          layout: { width: 0, height: :wrap_content, weight: 1.0, margins: [0, 0, UiTheme.dp(self, 8), 0] }
         )
         UiTheme.apply_font(@paper_58_btn, self, true)
+        UiTheme.bind_click(@paper_58_btn, self) { select_paper('58mm') }
 
         @paper_80_btn = button(
           text: '80mm (ورق قياسي)',
           text_size: 14.0,
           all_caps: false,
           min_height: UiTheme.dp(self, 48),
-          layout: { width: 0, height: :wrap_content, weight: 1.0 },
-          on_click_listener: proc { select_paper('80mm') }
+          layout: { width: 0, height: :wrap_content, weight: 1.0 }
         )
         UiTheme.apply_font(@paper_80_btn, self, true)
+        UiTheme.bind_click(@paper_80_btn, self) { select_paper('80mm') }
       end
       UiTheme.style_rtl(paper_row, false)
 
@@ -173,20 +173,20 @@ class SettingsActivity
           text_size: 13.5,
           all_caps: false,
           min_height: UiTheme.dp(self, 48),
-          layout: { width: 0, height: :wrap_content, weight: 1.0, margins: [0, 0, UiTheme.dp(self, 8), 0] },
-          on_click_listener: proc { select_deduct('1') }
+          layout: { width: 0, height: :wrap_content, weight: 1.0, margins: [0, 0, UiTheme.dp(self, 8), 0] }
         )
         UiTheme.apply_font(@deduct_yes_btn, self, true)
+        UiTheme.bind_click(@deduct_yes_btn, self) { select_deduct('1') }
 
         @deduct_no_btn = button(
           text: 'لا — بدون خصم',
           text_size: 13.5,
           all_caps: false,
           min_height: UiTheme.dp(self, 48),
-          layout: { width: 0, height: :wrap_content, weight: 1.0 },
-          on_click_listener: proc { select_deduct('0') }
+          layout: { width: 0, height: :wrap_content, weight: 1.0 }
         )
         UiTheme.apply_font(@deduct_no_btn, self, true)
+        UiTheme.bind_click(@deduct_no_btn, self) { select_deduct('0') }
       end
       UiTheme.style_rtl(deduct_row, false)
 
@@ -196,11 +196,11 @@ class SettingsActivity
         text_size: 16.0,
         all_caps: false,
         min_height: UiTheme.dp(self, 50),
-        layout: { width: :match_parent, height: :wrap_content },
-        on_click_listener: proc { handle_save }
+        layout: { width: :match_parent, height: :wrap_content }
       )
       save_btn.setBackground(UiTheme.rounded_drawable(self, UiTheme::GREEN_MAIN, 12))
       UiTheme.apply_font(save_btn, self, true)
+      UiTheme.bind_click(save_btn, self) { handle_save }
 
       @status_view = text_view(
         text: @status_msg.to_s,
@@ -249,11 +249,11 @@ class SettingsActivity
         text_size: 14.5,
         all_caps: false,
         min_height: UiTheme.dp(self, 48),
-        layout: { width: :match_parent, height: :wrap_content },
-        on_click_listener: proc { start_ruboto_activity('DiagnosticsActivity', script: 'diagnostics_activity.rb') }
+        layout: { width: :match_parent, height: :wrap_content }
       )
       diag_btn.setBackground(UiTheme.rounded_drawable(self, UiTheme::SECONDARY_BG, 12, UiTheme::CARD_BORDER, 1))
       UiTheme.apply_font(diag_btn, self, true)
+      UiTheme.bind_click(diag_btn, self) { UiTheme.launch_activity(self, Java::ComRubotoAndroid11Test::DiagnosticsActivity) }
     end
     card.setBackground(UiTheme.rounded_drawable(self, UiTheme::CARD_WHITE, 16, UiTheme::CARD_BORDER, 1))
     UiTheme.style_rtl(card, false)
@@ -332,7 +332,7 @@ class SettingsActivity
     @status_view.setBackground(UiTheme.rounded_drawable(self, UiTheme::GREEN_BG, 10))
     @status_view.setVisibility(Java::android.view.View::VISIBLE)
     toast('تم حفظ الإعدادات')
-  rescue StandardError => e
+  rescue Exception => e
     AppMetrics.record_error('SettingsActivity.handle_save', e)
     @status_msg = "تعذر الحفظ: #{e.message}"
     @status_view.setText(@status_msg)

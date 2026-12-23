@@ -15,9 +15,9 @@ class DiagnosticsActivity
     @db = DatabaseManager.new(self)
     build_ui
     refresh_diagnostics
-  rescue StandardError => e
+  rescue Exception => e
     AppMetrics.record_error('DiagnosticsActivity.onCreate', e)
-    toast("حدث خطأ في شاشة التشخيص: #{e.message}")
+    UiTheme.show_error_dialog(self, 'خطأ في شاشة التشخيص', e)
   end
 
   def onResume
@@ -62,11 +62,11 @@ class DiagnosticsActivity
             text_size: 15.0,
             all_caps: false,
             min_height: UiTheme.dp(self, 48),
-            layout: { width: :match_parent, height: :wrap_content, margins: [0, 0, 0, UiTheme.dp(self, 10)] },
-            on_click_listener: proc { handle_recheck }
+            layout: { width: :match_parent, height: :wrap_content, margins: [0, 0, 0, UiTheme.dp(self, 10)] }
           )
           recheck_btn.setBackground(UiTheme.rounded_drawable(self, UiTheme::PRIMARY_BLUE, 12))
           UiTheme.apply_font(recheck_btn, self, true)
+          UiTheme.bind_click(recheck_btn, self) { handle_recheck }
 
           legacy_btn = button(
             text: 'عرض السجلات التجريبية السابقة (test_entries)',
@@ -74,11 +74,11 @@ class DiagnosticsActivity
             text_size: 14.0,
             all_caps: false,
             min_height: UiTheme.dp(self, 48),
-            layout: { width: :match_parent, height: :wrap_content },
-            on_click_listener: proc { start_ruboto_activity('SavedRecordsActivity', script: 'saved_records_activity.rb') }
+            layout: { width: :match_parent, height: :wrap_content }
           )
           legacy_btn.setBackground(UiTheme.rounded_drawable(self, UiTheme::SECONDARY_BG, 12, UiTheme::CARD_BORDER, 1))
           UiTheme.apply_font(legacy_btn, self, true)
+          UiTheme.bind_click(legacy_btn, self) { UiTheme.launch_activity(self, Java::ComRubotoAndroid11Test::SavedRecordsActivity) }
         end
         UiTheme.style_rtl(actions_row, false)
       end
@@ -126,11 +126,11 @@ class DiagnosticsActivity
         all_caps: false,
         min_height: UiTheme.dp(self, 48),
         padding: [UiTheme.dp(self, 16), UiTheme.dp(self, 8), UiTheme.dp(self, 16), UiTheme.dp(self, 8)],
-        layout: { width: :wrap_content, height: :wrap_content },
-        on_click_listener: proc { finish }
+        layout: { width: :wrap_content, height: :wrap_content }
       )
       back_btn.setBackground(UiTheme.rounded_drawable(self, UiTheme::PRIMARY_BLUE, 10))
       UiTheme.apply_font(back_btn, self, true)
+      UiTheme.bind_click(back_btn, self) { finish }
     end
     header.setBackground(UiTheme.rounded_drawable(self, UiTheme::DARK_BLUE, 16))
     UiTheme.style_rtl(header, false)
@@ -212,6 +212,18 @@ class DiagnosticsActivity
       "• آخر عملية ناجحة: #{snap[:last_success] || 'لا يوجد بعد'}",
       "• آخر خطأ مسجل: #{snap[:last_error] || 'لا توجد أخطاء مسجلة'}"
     ]
+    crash_text = read_last_crash_report
+    err_lines << "• آخر تقرير نظام (ruboto-startup-error.txt):\n#{crash_text}" if crash_text
     @errors_view.setText(UiTheme.english_digits(err_lines.join("\n")))
+  end
+
+  def read_last_crash_report
+    file_path = File.join(getFilesDir.getAbsolutePath, 'ruboto-startup-error.txt')
+    return nil unless File.exist?(file_path)
+
+    content = File.read(file_path).to_s.strip
+    content.empty? ? nil : content.lines.first(8).join.strip
+  rescue Exception
+    nil
   end
 end

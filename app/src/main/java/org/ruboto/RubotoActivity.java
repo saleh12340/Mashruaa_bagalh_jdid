@@ -39,12 +39,46 @@ public class RubotoActivity extends android.app.Activity implements org.ruboto.R
         }
 
         scriptInfo.setFromIntent(getIntent());
+        if (scriptInfo.getRubyClassName() == null && !this.getClass().getName().equals("org.ruboto.RubotoActivity")) {
+            scriptInfo.setRubyClassName(getClass().getSimpleName());
+        }
         return false;
     }
 
+    private boolean onCreateSuperCalled = false;
     private final ScriptInfo scriptInfo = new ScriptInfo();
     public ScriptInfo getScriptInfo() {
         return scriptInfo;
+    }
+
+    private void showActivityCrash(Throwable error) {
+        String report = SplashActivity.recordCrashReport(this, error);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setBackgroundColor(0xFFF5F7FA);
+        android.widget.LinearLayout panel = new android.widget.LinearLayout(this);
+        panel.setOrientation(android.widget.LinearLayout.VERTICAL);
+        panel.setPadding(40, 56, 40, 40);
+        android.widget.TextView title = new android.widget.TextView(this);
+        title.setText("تعذر فتح الشاشة");
+        title.setTextColor(0xFFBB2E3A);
+        title.setTextSize(20);
+        panel.addView(title);
+        android.widget.TextView msg = new android.widget.TextView(this);
+        msg.setText("\nتفاصيل الخطأ:\n" + report);
+        msg.setTextColor(0xFF18222E);
+        msg.setTextSize(13);
+        msg.setTextIsSelectable(true);
+        panel.addView(msg);
+        android.widget.Button back = new android.widget.Button(this);
+        back.setText("رجوع");
+        back.setOnClickListener(new android.view.View.OnClickListener() {
+            public void onClick(android.view.View v) {
+                finish();
+            }
+        });
+        panel.addView(back);
+        scroll.addView(panel);
+        setContentView(scroll);
     }
 
     /****************************************************************************************
@@ -191,28 +225,51 @@ public class RubotoActivity extends android.app.Activity implements org.ruboto.R
   }
 
   public void onCreate(android.os.Bundle savedInstanceState) {
-    if (ScriptLoader.isCalledFromJRuby()) {super.onCreate(savedInstanceState); return;}
-    if (preOnCreate(savedInstanceState)) {super.onCreate(savedInstanceState); return;};
-if (JRubyAdapter.isInitialized() && scriptInfo.isReadyToLoad()) {
-        ScriptLoader.loadScript(this);
-    } else {
-        {super.onCreate(savedInstanceState); return;}
+    if (ScriptLoader.isCalledFromJRuby()) {
+      onCreateSuperCalled = true;
+      super.onCreate(savedInstanceState);
+      return;
     }
-
-    String rubyClassName = scriptInfo.getRubyClassName();
-    if (rubyClassName == null) {super.onCreate(savedInstanceState); return;}
-    if (ScriptLoader.hasRubyMethod(rubyClassName, "onCreate", false)) {
-      JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onCreate", savedInstanceState);
-    } else {
-      if (ScriptLoader.hasRubyMethod(rubyClassName, "on_create", false)) {
-        JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "on_create", savedInstanceState);
+    try {
+      if (preOnCreate(savedInstanceState)) {
+        onCreateSuperCalled = true;
+        super.onCreate(savedInstanceState);
+        return;
+      }
+      if (JRubyAdapter.isInitialized() && scriptInfo.isReadyToLoad()) {
+        ScriptLoader.loadScript(this);
       } else {
-        if (ScriptLoader.hasRubyMethod(rubyClassName, "on_create", true)) {
+        onCreateSuperCalled = true;
+        super.onCreate(savedInstanceState);
+        return;
+      }
+
+      String rubyClassName = scriptInfo.getRubyClassName();
+      if (rubyClassName == null) {
+        onCreateSuperCalled = true;
+        super.onCreate(savedInstanceState);
+        return;
+      }
+      if (ScriptLoader.hasRubyMethod(rubyClassName, "onCreate", false)) {
+        JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onCreate", savedInstanceState);
+      } else {
+        if (ScriptLoader.hasRubyMethod(rubyClassName, "on_create", false)) {
           JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "on_create", savedInstanceState);
         } else {
-          JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onCreate", savedInstanceState);
+          if (ScriptLoader.hasRubyMethod(rubyClassName, "on_create", true)) {
+            JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "on_create", savedInstanceState);
+          } else {
+            JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onCreate", savedInstanceState);
+          }
         }
       }
+    } catch (Throwable error) {
+      Log.e("RubotoActivity onCreate error: " + error.getMessage(), error);
+      if (!onCreateSuperCalled) {
+        onCreateSuperCalled = true;
+        super.onCreate(savedInstanceState);
+      }
+      showActivityCrash(error);
     }
   }
 
@@ -384,7 +441,7 @@ if (JRubyAdapter.isInitialized() && scriptInfo.isReadyToLoad()) {
       {super.onDestroy(); return;}
     }
     String rubyClassName = scriptInfo.getRubyClassName();
-    if (rubyClassName == null) {super.onDestroy(); return;}
+    if (rubyClassName == null || scriptInfo.getRubyInstance() == null) {super.onDestroy(); return;}
     if (ScriptLoader.hasRubyMethod(rubyClassName, "onDestroy", false)) {
       JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onDestroy");
     } else {
@@ -638,7 +695,7 @@ if (JRubyAdapter.isInitialized() && scriptInfo.isReadyToLoad()) {
       {super.onPause(); return;}
     }
     String rubyClassName = scriptInfo.getRubyClassName();
-    if (rubyClassName == null) {super.onPause(); return;}
+    if (rubyClassName == null || scriptInfo.getRubyInstance() == null) {super.onPause(); return;}
     if (ScriptLoader.hasRubyMethod(rubyClassName, "onPause", false)) {
       JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onPause");
     } else {
@@ -684,7 +741,7 @@ if (JRubyAdapter.isInitialized() && scriptInfo.isReadyToLoad()) {
       {super.onPostResume(); return;}
     }
     String rubyClassName = scriptInfo.getRubyClassName();
-    if (rubyClassName == null) {super.onPostResume(); return;}
+    if (rubyClassName == null || scriptInfo.getRubyInstance() == null) {super.onPostResume(); return;}
     if (ScriptLoader.hasRubyMethod(rubyClassName, "onPostResume", false)) {
       JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onPostResume");
     } else {
@@ -799,7 +856,7 @@ if (JRubyAdapter.isInitialized() && scriptInfo.isReadyToLoad()) {
       {super.onResume(); return;}
     }
     String rubyClassName = scriptInfo.getRubyClassName();
-    if (rubyClassName == null) {super.onResume(); return;}
+    if (rubyClassName == null || scriptInfo.getRubyInstance() == null) {super.onResume(); return;}
     if (ScriptLoader.hasRubyMethod(rubyClassName, "onResume", false)) {
       JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onResume");
     } else {
@@ -822,7 +879,7 @@ if (JRubyAdapter.isInitialized() && scriptInfo.isReadyToLoad()) {
       {super.onSaveInstanceState(outState); return;}
     }
     String rubyClassName = scriptInfo.getRubyClassName();
-    if (rubyClassName == null) {super.onSaveInstanceState(outState); return;}
+    if (rubyClassName == null || scriptInfo.getRubyInstance() == null) {super.onSaveInstanceState(outState); return;}
     if (ScriptLoader.hasRubyMethod(rubyClassName, "onSaveInstanceState", false)) {
       JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onSaveInstanceState", outState);
     } else {
@@ -868,7 +925,7 @@ if (JRubyAdapter.isInitialized() && scriptInfo.isReadyToLoad()) {
       {super.onStart(); return;}
     }
     String rubyClassName = scriptInfo.getRubyClassName();
-    if (rubyClassName == null) {super.onStart(); return;}
+    if (rubyClassName == null || scriptInfo.getRubyInstance() == null) {super.onStart(); return;}
     if (ScriptLoader.hasRubyMethod(rubyClassName, "onStart", false)) {
       JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onStart");
     } else {
@@ -891,7 +948,7 @@ if (JRubyAdapter.isInitialized() && scriptInfo.isReadyToLoad()) {
       {super.onStop(); return;}
     }
     String rubyClassName = scriptInfo.getRubyClassName();
-    if (rubyClassName == null) {super.onStop(); return;}
+    if (rubyClassName == null || scriptInfo.getRubyInstance() == null) {super.onStop(); return;}
     if (ScriptLoader.hasRubyMethod(rubyClassName, "onStop", false)) {
       JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onStop");
     } else {
@@ -1006,7 +1063,7 @@ if (JRubyAdapter.isInitialized() && scriptInfo.isReadyToLoad()) {
       {super.onWindowFocusChanged(hasFocus); return;}
     }
     String rubyClassName = scriptInfo.getRubyClassName();
-    if (rubyClassName == null) {super.onWindowFocusChanged(hasFocus); return;}
+    if (rubyClassName == null || scriptInfo.getRubyInstance() == null) {super.onWindowFocusChanged(hasFocus); return;}
     if (ScriptLoader.hasRubyMethod(rubyClassName, "onWindowFocusChanged", false)) {
       JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onWindowFocusChanged", hasFocus);
     } else {
@@ -1029,7 +1086,7 @@ if (JRubyAdapter.isInitialized() && scriptInfo.isReadyToLoad()) {
       {super.onUserInteraction(); return;}
     }
     String rubyClassName = scriptInfo.getRubyClassName();
-    if (rubyClassName == null) {super.onUserInteraction(); return;}
+    if (rubyClassName == null || scriptInfo.getRubyInstance() == null) {super.onUserInteraction(); return;}
     if (ScriptLoader.hasRubyMethod(rubyClassName, "onUserInteraction", false)) {
       JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onUserInteraction");
     } else {
@@ -1098,7 +1155,7 @@ if (JRubyAdapter.isInitialized() && scriptInfo.isReadyToLoad()) {
       {super.onBackPressed(); return;}
     }
     String rubyClassName = scriptInfo.getRubyClassName();
-    if (rubyClassName == null) {super.onBackPressed(); return;}
+    if (rubyClassName == null || scriptInfo.getRubyInstance() == null) {super.onBackPressed(); return;}
     if (ScriptLoader.hasRubyMethod(rubyClassName, "onBackPressed", false)) {
       JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onBackPressed");
     } else {

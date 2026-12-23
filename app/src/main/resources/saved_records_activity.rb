@@ -2,6 +2,7 @@ require 'ruboto/activity'
 require 'ruboto/widget'
 require 'ruboto/toast'
 require 'app_metrics'
+require 'ui_theme'
 require 'database_manager'
 require 'ruby_runtime_probe'
 
@@ -28,10 +29,9 @@ class SavedRecordsActivity
     @db = DatabaseManager.new(self)
     build_ui
     load_records
-  rescue StandardError => e
-    puts "SavedRecordsActivity error: #{e.class}: #{e.message}"
-    puts e.backtrace.join("\n")
-    toast("حدث خطأ في الشاشة الثانية: #{e.message}")
+  rescue Exception => e
+    AppMetrics.record_error('SavedRecordsActivity.onCreate', e)
+    UiTheme.show_error_dialog(self, 'خطأ في السجلات المحفوظة', e)
   end
 
   def onResume
@@ -123,11 +123,11 @@ class SavedRecordsActivity
           text_size: 14.0,
           all_caps: false,
           min_height: dp(48),
-          layout: { width: 0, height: :wrap_content, weight: 1.0, margins: [0, 0, dp(6), 0] },
-          on_click_listener: proc { finish }
+          layout: { width: 0, height: :wrap_content, weight: 1.0, margins: [0, 0, dp(6), 0] }
         )
         back_btn.setBackground(rounded_drawable(PRIMARY_BLUE, 12))
         style_rtl(back_btn)
+        UiTheme.bind_click(back_btn, self) { finish }
 
         refresh_btn = button(
           text: 'تحديث',
@@ -135,11 +135,11 @@ class SavedRecordsActivity
           text_size: 14.0,
           all_caps: false,
           min_height: dp(48),
-          layout: { width: 0, height: :wrap_content, weight: 0.8, margins: [0, 0, dp(6), 0] },
-          on_click_listener: proc { handle_refresh }
+          layout: { width: 0, height: :wrap_content, weight: 0.8, margins: [0, 0, dp(6), 0] }
         )
         refresh_btn.setBackground(rounded_drawable(SECONDARY_BG, 12, CARD_BORDER, 1))
         style_rtl(refresh_btn)
+        UiTheme.bind_click(refresh_btn, self) { handle_refresh }
 
         clear_btn = button(
           text: 'مسح الكل',
@@ -147,11 +147,11 @@ class SavedRecordsActivity
           text_size: 14.0,
           all_caps: false,
           min_height: dp(48),
-          layout: { width: 0, height: :wrap_content, weight: 0.8 },
-          on_click_listener: proc { confirm_clear_records }
+          layout: { width: 0, height: :wrap_content, weight: 0.8 }
         )
         clear_btn.setBackground(rounded_drawable(DANGER_FILL, 12, CARD_BORDER, 1))
         style_rtl(clear_btn)
+        UiTheme.bind_click(clear_btn, self) { confirm_clear_records }
       end
       style_rtl(actions_row, false)
 

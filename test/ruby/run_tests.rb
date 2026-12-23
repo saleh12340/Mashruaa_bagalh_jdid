@@ -153,6 +153,8 @@ assert_true(AppMetrics.format_ms(nil) == 'غير مقاس بعد', 'nil metric f
 assert_true(UiTheme.english_digits('١٢٣٤٥.٦٧') == '12345.67', 'Arabic digits normalize to English digits')
 assert_true(UiTheme.format_decimal('999999999999.125', 2) == '999999999999.13', 'Large BigDecimal rounds without Float precision loss')
 assert_true(UiTheme.format_money('1500', 'ر.ي') == '1500.00 ر.ي', 'Money formatting uses English numerals with 2 decimals')
+fake_view = Object.new
+assert_true(UiTheme.bind_click(fake_view, nil) { raise 'should not fire' }.equal?(fake_view), 'UiTheme.bind_click returns view safely without firing callback')
 
 # 3. Non-destructive upgrade from v1 (preserving legacy test_entries) -> v2 (10 new tables)
 legacy_rows = [{ id: 7, user_name: 'سجل محفوظ من المرحلة السابقة', saved_at: '2026-12-23 10:00:00' }]

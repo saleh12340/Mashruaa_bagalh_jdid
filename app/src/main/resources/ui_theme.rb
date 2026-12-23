@@ -104,4 +104,56 @@ module UiTheme
   rescue StandardError
     "0.00 #{currency}"
   end
+
+  def click_listener_class
+    @click_listener_class ||= Class.new do
+      include Java::android.view.View::OnClickListener
+
+      def initialize(context, &block)
+        @context = context
+        @block = block
+      end
+
+      def onClick(_view)
+        @block.call
+      rescue Exception => e
+        AppMetrics.record_error('UiTheme.bind_click', e)
+        UiTheme.show_error_dialog(@context, 'تعذر تنفيذ العملية', e)
+      end
+    end
+  end
+
+  def bind_click(view, context, &block)
+    return view unless view
+
+    if defined?(Java::android.view.View::OnClickListener)
+      view.setOnClickListener(click_listener_class.new(context, &block))
+    end
+    view
+  end
+
+  def launch_activity(context, java_class, extras = {})
+    intent = Java::android.content.Intent.new(context, java_class.java_class)
+    extras.each { |k, v| intent.putExtra(k.to_s, v.to_s) } if extras
+    context.startActivity(intent)
+  end
+
+  def show_error_dialog(context, title_text, error)
+    return unless context
+
+    detail = if error.respond_to?(:message)
+               "#{error.class}: #{error.message}"
+             else
+               error.to_s
+             end
+    if defined?(Java::android.app.AlertDialog)
+      builder = Java::android.app.AlertDialog::Builder.new(context)
+      builder.setTitle(title_text)
+      builder.setMessage(detail)
+      builder.setPositiveButton('حسناً', nil)
+      builder.create.show
+    end
+  rescue Exception
+    nil
+  end
 end

@@ -22,9 +22,9 @@ class SectionStatusActivity
     @status = @db.section_status(@section_key)
     setTitle(@status[:title])
     build_ui
-  rescue StandardError => e
+  rescue Exception => e
     AppMetrics.record_error('SectionStatusActivity.onCreate', e)
-    toast("حدث خطأ: #{e.message}")
+    UiTheme.show_error_dialog(self, 'خطأ في فتح القسم', e)
   end
 
   def onSaveInstanceState(out_state)
@@ -131,11 +131,11 @@ class SectionStatusActivity
           text_size: 15.5,
           all_caps: false,
           min_height: UiTheme.dp(self, 48),
-          layout: { width: :match_parent, height: :wrap_content },
-          on_click_listener: proc { finish }
+          layout: { width: :match_parent, height: :wrap_content }
         )
         back_btn.setBackground(UiTheme.rounded_drawable(self, UiTheme::PRIMARY_BLUE, 12))
         UiTheme.apply_font(back_btn, self, true)
+        UiTheme.bind_click(back_btn, self) { finish }
       end
     end
 

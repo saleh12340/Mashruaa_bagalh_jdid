@@ -96,6 +96,7 @@ public class SplashActivity extends Activity {
         new Thread(new Runnable() {
             public void run() {
                 try {
+                    installCrashHandler(SplashActivity.this.getApplicationContext());
                     final boolean jrubyOk = JRubyAdapter.setUpJRuby(SplashActivity.this);
                     if (jrubyOk) {
                         Log.d("SplashActivity onResume: JRuby OK");
@@ -130,23 +131,61 @@ public class SplashActivity extends Activity {
         }, "Ruboto-JRuby-startup").start();
     }
 
+    private static volatile boolean crashHandlerInstalled = false;
+
+    private static void installCrashHandler(final android.content.Context appContext) {
+        if (crashHandlerInstalled) {
+            return;
+        }
+        crashHandlerInstalled = true;
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            public void uncaughtException(Thread thread, Throwable error) {
+                recordCrashReport(appContext, error);
+                if (previous != null) {
+                    previous.uncaughtException(thread, error);
+                }
+            }
+        });
+    }
+
+    public static String recordCrashReport(android.content.Context context, Throwable error) {
+        StringBuilder details = new StringBuilder();
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth < 5) {
+            if (depth > 0) {
+                details.append("\nCaused by: ");
+            }
+            details.append(current.getClass().getName());
+            if (current.getMessage() != null) {
+                details.append(": ").append(current.getMessage());
+            }
+            StackTraceElement[] frames = current.getStackTrace();
+            for (int i = 0; i < Math.min(frames.length, 15); i++) {
+                details.append("\n  at ").append(frames[i].toString());
+            }
+            current = current.getCause();
+            depth++;
+        }
+        String text = details.toString();
+        if (context != null) {
+            try {
+                java.io.File report = new java.io.File(context.getFilesDir(), "ruboto-startup-error.txt");
+                java.io.FileOutputStream stream = new java.io.FileOutputStream(report, false);
+                stream.write(text.getBytes("UTF-8"));
+                stream.close();
+                Log.e("Saved crash report to " + report.getAbsolutePath());
+            } catch (Throwable writeError) {
+                Log.e("Could not save crash report: " + writeError);
+            }
+        }
+        return text;
+    }
+
     private void showStartupFailure(Throwable error) {
         hideProgress();
-        StringBuilder details = new StringBuilder();
-        details.append(error.getClass().getName());
-        if (error.getMessage() != null) details.append(": ").append(error.getMessage());
-        StackTraceElement[] frames = error.getStackTrace();
-        for (int i = 0; i < Math.min(frames.length, 12); i++) {
-            details.append("\n").append(frames[i].toString());
-        }
-        try {
-            java.io.File report = new java.io.File(getFilesDir(), "ruboto-startup-error.txt");
-            java.io.FileOutputStream stream = new java.io.FileOutputStream(report, false);
-            stream.write(details.toString().getBytes("UTF-8"));
-            stream.close();
-        } catch (Throwable writeError) {
-            Log.e("Could not save startup report: " + writeError);
-        }
+        recordCrashReport(this, error);
         android.widget.LinearLayout panel = new android.widget.LinearLayout(this);
         panel.setOrientation(android.widget.LinearLayout.VERTICAL);
         panel.setPadding(32, 48, 32, 32);
@@ -160,7 +199,6 @@ public class SplashActivity extends Activity {
         message.setTextIsSelectable(true);
         panel.addView(message);
         setContentView(panel);
-        Log.e("Saved startup report to " + getFilesDir() + "/ruboto-startup-error.txt");
     }
 
     private void showProgress() {
@@ -218,6 +256,11 @@ public class SplashActivity extends Activity {
         if (userIntent != null && userIntent.getComponent() != null) {
             ScriptLoader.preloadScript(userIntent.getComponent().getClassName());
         }
+        String pkg = getPackageName();
+        ScriptLoader.preloadScript(pkg + ".SettingsActivity");
+        ScriptLoader.preloadScript(pkg + ".SectionStatusActivity");
+        ScriptLoader.preloadScript(pkg + ".DiagnosticsActivity");
+        ScriptLoader.preloadScript(pkg + ".SavedRecordsActivity");
     }
 
     private void startUserActivity() {
