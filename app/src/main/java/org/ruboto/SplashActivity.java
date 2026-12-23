@@ -114,11 +114,53 @@ public class SplashActivity extends Activity {
                             }
                         });
                     }
+                } catch (final Throwable startupError) {
+                    Log.e("RUBOTO_STARTUP_FAILURE: " + startupError.getClass().getName()
+                            + ": " + startupError.getMessage());
+                    startupError.printStackTrace();
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            showStartupFailure(startupError);
+                        }
+                    });
                 } finally {
                     JRubyAdapter.cleanupCurrentThread();
                 }
             }
-        }).start();
+        }, "Ruboto-JRuby-startup").start();
+    }
+
+    private void showStartupFailure(Throwable error) {
+        hideProgress();
+        StringBuilder details = new StringBuilder();
+        details.append(error.getClass().getName());
+        if (error.getMessage() != null) details.append(": ").append(error.getMessage());
+        StackTraceElement[] frames = error.getStackTrace();
+        for (int i = 0; i < Math.min(frames.length, 12); i++) {
+            details.append("\\n").append(frames[i].toString());
+        }
+        try {
+            java.io.File report = new java.io.File(getFilesDir(), "ruboto-startup-error.txt");
+            java.io.FileOutputStream stream = new java.io.FileOutputStream(report, false);
+            stream.write(details.toString().getBytes("UTF-8"));
+            stream.close();
+        } catch (Throwable writeError) {
+            Log.e("Could not save startup report: " + writeError);
+        }
+        android.widget.LinearLayout panel = new android.widget.LinearLayout(this);
+        panel.setOrientation(android.widget.LinearLayout.VERTICAL);
+        panel.setPadding(32, 48, 32, 32);
+        TextView title = new TextView(this);
+        title.setText("تعذر تشغيل محرك Ruby");
+        title.setTextSize(20);
+        panel.addView(title);
+        TextView message = new TextView(this);
+        message.setText("تم إيقاف التشغيل بسبب خطأ أثناء بدء التطبيق. أعد المحاولة بعد إرسال تقرير الخطأ للمطور.\\n\\n"
+                + error.getClass().getSimpleName() + ": " + error.getMessage());
+        message.setTextIsSelectable(true);
+        panel.addView(message);
+        setContentView(panel);
+        Log.e("Saved startup report to " + getFilesDir() + "/ruboto-startup-error.txt");
     }
 
     private void showProgress() {
