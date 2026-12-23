@@ -2,23 +2,34 @@ require 'bigdecimal'
 
 module UiTheme
   PRIMARY_BLUE = -14782485     # 0xFF1E6FEB
-  DARK_BLUE = -15774564        # 0xFF0F4C9C
+  DARK_BLUE = -15909990        # 0xFF0D3B7A
+  HEADER_END = -14782485       # 0xFF1E6FEB
   HEADER_SUBTEXT = -2162689    # 0xFFDEEFFF
-  LIGHT_BG = -657414           # 0xFFF5F7FA
+  LIGHT_BG = -722949           # 0xFFF4F7FB
   CARD_WHITE = -1              # 0xFFFFFFFF
-  CARD_BORDER = -2432023       # 0xFFDCE3E9
+  CARD_BORDER = -1643278       # 0xFFE6ECF2
+  FEATURED_BORDER = -10185985  # 0xFF6495FF
   TEXT_PRIMARY = -15195858     # 0xFF18222E
-  TEXT_SECONDARY = -10917260   # 0xFF596A74
-  SECONDARY_BG = -1575943      # 0xFFE7F0F9
-  ACCENT_BG = -1051660         # 0xFFEFF3F4
+  TEXT_SECONDARY = -10193796   # 0xFF64748B
+  SECONDARY_BG = -1444100      # 0xFFE9F2FC
+  ACCENT_BG = -985605          # 0xFFF0F5FB
   GREEN_MAIN = -14112955       # 0xFF28A745
-  GREEN_BG = -1377558          # 0xFFEAF7EE
-  GREEN_TEXT = -15035325       # 0xFF1A9443
+  GREEN_BG = -1509135          # 0xFFE8F8F1
+  GREEN_TEXT = -15757995       # 0xFF0F8D55
   RED_MAIN = -2345659          # 0xFFDC3545
   RED_BG = -70420              # 0xFFFDECEC
   RED_TEXT = -4510150          # 0xFFBB2E3A
-  AMBER_BG = -7321             # 0xFFFFF8E7
-  AMBER_TEXT = -5875968        # 0xFFA65E00
+  AMBER_BG = -10008            # 0xFFFFF8E8
+  AMBER_TEXT = -4427776        # 0xFFBC6C00
+  TEAL_BG = -1576971           # 0xFFE7F6F5
+  TEAL_TEXT = -15762066        # 0xFF0F7D6E
+  INDIGO_BG = -1182977         # 0xFFEDF2FF
+  INDIGO_TEXT = -12625978      # 0xFF3F51B5
+  SLATE_BG = -920329           # 0xFFF1F5F9
+  SLATE_TEXT = -12101016       # 0xFF475569
+  GLASS_BG = 0x26FFFFFF
+  GLASS_BORDER = 0x47FFFFFF
+  RIPPLE_LIGHT = 0x1A1E6FEB
   WHITE = -1                   # 0xFFFFFFFF
 
   ARABIC_DIGITS_SRC = '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.freeze
@@ -40,6 +51,88 @@ module UiTheme
     d.setCornerRadius(dp(context, radius_dp).to_f)
     d.setStroke(dp(context, border_dp), border_color) if border_color
     d
+  end
+
+  def gradient_drawable(context, start_color, end_color, radius_dp = 18)
+    d = Java::android.graphics.drawable.GradientDrawable.new(
+      Java::android.graphics.drawable.GradientDrawable::Orientation::TL_BR,
+      [start_color, end_color].to_java(:int)
+    )
+    d.setCornerRadius(dp(context, radius_dp).to_f)
+    d
+  end
+
+  def ripple_drawable(context, bg_color, radius_dp = 16, border_color = nil, border_dp = 1, ripple_color = RIPPLE_LIGHT)
+    content = rounded_drawable(context, bg_color, radius_dp, border_color, border_dp)
+    return content unless defined?(Java::android.graphics.drawable.RippleDrawable)
+
+    mask = rounded_drawable(context, WHITE, radius_dp)
+    csl = Java::android.content.res.ColorStateList.valueOf(ripple_color)
+    Java::android.graphics.drawable.RippleDrawable.new(csl, content, mask)
+  rescue Exception
+    content
+  end
+
+  def set_rtl_margins(view, context, start_dp = 0, top_dp = 0, end_dp = 0, bottom_dp = 0)
+    return view unless view && view.respond_to?(:getLayoutParams)
+
+    lp = view.getLayoutParams
+    return view unless lp
+
+    if lp.respond_to?(:setMargins)
+      lp.setMargins(0, dp(context, top_dp), 0, dp(context, bottom_dp))
+    end
+    lp.setMarginStart(dp(context, start_dp)) if lp.respond_to?(:setMarginStart)
+    lp.setMarginEnd(dp(context, end_dp)) if lp.respond_to?(:setMarginEnd)
+    view.setLayoutParams(lp)
+    view
+  end
+
+  def set_elevation(view, context, dp_value)
+    return view unless view && view.respond_to?(:setElevation)
+
+    view.setElevation(dp(context, dp_value).to_f)
+    view
+  end
+
+  def tinted_icon(context, res_name, tint_color, size_dp = 22)
+    return nil unless defined?(Java::android.widget.ImageView)
+
+    iv = Java::android.widget.ImageView.new(context)
+    drawable_cls = Java::com.ruboto.android11.test.R::drawable
+    res_id = drawable_cls.public_send(res_name.to_sym)
+    iv.setImageResource(res_id)
+    iv.setColorFilter(tint_color, Java::android.graphics.PorterDuff::Mode::SRC_IN)
+    iv.setScaleType(Java::android.widget.ImageView::ScaleType::FIT_CENTER)
+    px = dp(context, size_dp)
+    lp = Java::android.widget.LinearLayout::LayoutParams.new(px, px)
+    iv.setLayoutParams(lp)
+    iv.setImportantForAccessibility(Java::android.view.View::IMPORTANT_FOR_ACCESSIBILITY_NO)
+    iv
+  rescue Exception => e
+    AppMetrics.record_error("UiTheme.tinted_icon(#{res_name})", e)
+    nil
+  end
+
+  def animate_enter(view, context, delay_ms = 0, offset_dp = 10, duration_ms = 220)
+    return view unless view && view.respond_to?(:animate)
+
+    view.setAlpha(0.0)
+    view.setTranslationY(dp(context, offset_dp).to_f)
+    anim = view.animate
+    anim.alpha(1.0)
+    anim.translationY(0.0)
+    anim.setStartDelay(delay_ms.to_i)
+    anim.setDuration(duration_ms.to_i)
+    if defined?(Java::android.view.animation.DecelerateInterpolator)
+      anim.setInterpolator(Java::android.view.animation.DecelerateInterpolator.new)
+    end
+    anim.start
+    view
+  rescue Exception
+    view.setAlpha(1.0) if view.respond_to?(:setAlpha)
+    view.setTranslationY(0.0) if view.respond_to?(:setTranslationY)
+    view
   end
 
   def style_rtl(view, text_align_right = true)
@@ -136,6 +229,9 @@ module UiTheme
     intent = Java::android.content.Intent.new(context, java_class.java_class)
     extras.each { |k, v| intent.putExtra(k.to_s, v.to_s) } if extras
     context.startActivity(intent)
+    if context.respond_to?(:overridePendingTransition) && defined?(Java::android.R)
+      context.overridePendingTransition(Java::android.R::anim::fade_in, Java::android.R::anim::fade_out)
+    end
   end
 
   def show_error_dialog(context, title_text, error)

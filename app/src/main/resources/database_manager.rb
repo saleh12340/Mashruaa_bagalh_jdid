@@ -31,6 +31,8 @@ class DatabaseManager
     'next_payment_seq' => '1'
   }.freeze
 
+  attr_reader :last_integrity
+
   def initialize(context_or_adapter)
     @adapter = if context_or_adapter.respond_to?(:execute_sql)
                  context_or_adapter
@@ -63,12 +65,23 @@ class DatabaseManager
     end
 
     integrity = integrity_check
+    @last_integrity = integrity
     elapsed = [AppMetrics.monotonic_ms - started, 0].max
     AppMetrics.record_db_init(elapsed, integrity[:ok])
     AppMetrics.record_success("تهيئة SQLite بنجاح (الإصدار #{integrity[:schema_version]})") if integrity[:ok]
   rescue StandardError => e
     AppMetrics.record_error('DatabaseManager.ensure_schema!', e)
     raise
+  end
+
+  def dashboard_summary
+    {
+      items: table_exists?('items') ? @adapter.query_scalar('SELECT COUNT(*) FROM items').to_i : 0,
+      customers: table_exists?('customers') ? @adapter.query_scalar('SELECT COUNT(*) FROM customers').to_i : 0,
+      invoices: table_exists?('invoices') ? @adapter.query_scalar('SELECT COUNT(*) FROM invoices').to_i : 0
+    }
+  rescue StandardError
+    { items: 0, customers: 0, invoices: 0 }
   end
 
   def schema_version

@@ -170,6 +170,9 @@ assert_true(adapter.indexes.size >= 8, 'Search and ledger indexes must be create
 
 integrity = db.integrity_check
 assert_true(integrity[:ok] && integrity[:missing_tables].empty?, 'integrity_check must pass with all 11 tables')
+assert_true(db.last_integrity && db.last_integrity[:ok], 'last_integrity is cached during ensure_schema!')
+summary = db.dashboard_summary
+assert_true(summary[:items] == 0 && summary[:customers] == 0 && summary[:invoices] == 0, 'dashboard_summary returns zeroed real counts on empty tables')
 assert_true(db.count_entries == 1, 'Non-destructive upgrade must preserve existing test_entries rows')
 
 # 4. Settings persistence and validation
