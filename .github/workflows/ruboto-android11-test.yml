@@ -122,26 +122,56 @@ jobs:
           stat -c 'APK exact size: %s bytes' "$APK_OUT"
 
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
-          AAPT2="${SDK_ROOT}/build-tools/35.0.0/aapt2"
-          DEXDUMP="${SDK_ROOT}/build-tools/35.0.0/dexdump"
-          APKSIGNER="${SDK_ROOT}/build-tools/35.0.0/apksigner"
+          # Use the same Build Tools generation as the installed compile SDK.
+          TOOLS="${SDK_ROOT}/build-tools/36.0.0"
+          AAPT2="${TOOLS}/aapt2"
+          DEXDUMP="${TOOLS}/dexdump"
+          APKSIGNER="${TOOLS}/apksigner"
 
-          "$AAPT2" dump badging "$APK_OUT" | tee apk_badging.txt
-          grep -q "package: name='com.ruboto.android11.test'" apk_badging.txt
-          grep -q "sdkVersion:'30'" apk_badging.txt
-          grep -q "targetSdkVersion:'30'" apk_badging.txt
-          grep -q "application-label:'Ruboto Ruby Test'" apk_badging.txt
-          "$APKSIGNER" verify --print-certs "$APK_OUT" | tee apk_certs.txt
+          echo "CHECK 1/5: APK manifest and package identity"
+          "$AAPT2" dump badging "$APK_OUT" > apk_badging.txt
+          cat apk_badging.txt
+          grep -Fq "package: name='com.ruboto.android11.test'" apk_badging.txt
+          grep -Fq "sdkVersion:'30'" apk_badging.txt
+          grep -Fq "targetSdkVersion:'30'" apk_badging.txt
+          grep -Fq "application-label:'Ruboto Ruby Test'" apk_badging.txt
+          echo "PASS: package, label, minSdk 30 and targetSdk 30."
 
-          unzip -l "$APK_OUT" | grep -q "ruboto_ruby_test_activity.rb"
-          unzip -l "$APK_OUT" | grep -q "saved_records_activity.rb"
-          unzip -l "$APK_OUT" | grep -q "database_manager.rb"
-          unzip -l "$APK_OUT" | grep -q "META-INF/jruby.home"
-
-          if "$DEXDUMP" -f "$APK_OUT" | grep -q "Lkotlin/"; then
-            echo "ERROR: Kotlin classes detected inside APK DEX!"
+          echo "CHECK 2/5: APK signature"
+          if "$APKSIGNER" verify --verbose --print-certs "$APK_OUT" > apk_certs.txt 2>&1; then
+            cat apk_certs.txt
+            echo "PASS: APK signature verified."
+          else
+            cat apk_certs.txt
+            echo "ERROR: APK signature verification failed."
             exit 1
           fi
+
+          echo "CHECK 3/5: Embedded Ruby scripts and JRuby runtime"
+          unzip -Z1 "$APK_OUT" > apk_entries.txt
+          for required in \
+            "ruboto_ruby_test_activity.rb" \
+            "saved_records_activity.rb" \
+            "database_manager.rb" \
+            "META-INF/jruby.home"; do
+            if grep -Fq "$required" apk_entries.txt; then
+              echo "PASS: found $required"
+            else
+              echo "ERROR: missing $required from APK"
+              exit 1
+            fi
+          done
+
+          echo "CHECK 4/5: Kotlin bytecode audit"
+          "$DEXDUMP" -f "$APK_OUT" > apk_dexdump.txt
+          if grep -Fq "Lkotlin/" apk_dexdump.txt; then
+            echo "ERROR: Kotlin classes detected in APK DEX:"
+            grep -F "Lkotlin/" apk_dexdump.txt | head -n 20 || true
+            exit 1
+          fi
+          echo "PASS: no Kotlin classes detected in APK DEX."
+
+          echo "CHECK 5/5: Final APK verification"
           echo "APK verification passed cleanly."
 
       - name: Upload Ruboto2-Android11-Test APK artifact
