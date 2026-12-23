@@ -94,14 +94,26 @@ jobs:
           bundle install --jobs 4 --retry 3
           cd "$GITHUB_WORKSPACE"
 
-          # Let Ruboto select JRuby 10 and apply its complete Android patch set
-          # using this app's minSdk=30. This replaces the old partial JRuby 9.4
-          # substitution and includes invoke shims, ClassValue/JDK backports,
-          # Android overrides, and pregenerated JRuby invokers.
+          # Android 11 (API 30) has native java.lang.invoke support.  The
+          # standalone invoke shim is for API levels below the native threshold
+          # and is incompatible with JVM invokedynamic bootstrap lookups used
+          # while the Ruby suite runs.  Ask Ruboto to patch a backports-only
+          # runtime, then restore the real API 30 minSdk before any build.
+          cp app/build.gradle.kts "$RUNNER_TEMP/app-build.gradle.kts.before-ruboto-patch"
+          trap 'cp "$RUNNER_TEMP/app-build.gradle.kts.before-ruboto-patch" app/build.gradle.kts' EXIT
+          sed -i 's/minSdk = 30/minSdk = 33/' app/build.gradle.kts
+
+          # Let Ruboto select JRuby 10 and apply its Android patch set in
+          # backports-only mode. This replaces the old partial JRuby 9.4
+          # substitution and includes ClassValue/JDK backports, Android
+          # overrides, and pregenerated JRuby invokers.
           # Run the Ruboto CLI outside Bundler's restricted gem environment.
           # The CLI installs jruby-jars dynamically; bundle exec hides that gem
           # from RubyGems activation even after the install succeeds.
           ruby -I"$RUBOTO_SRC/lib" "$RUBOTO_SRC/bin/ruboto" update jruby --force
+
+          cp "$RUNNER_TEMP/app-build.gradle.kts.before-ruboto-patch" app/build.gradle.kts
+          trap - EXIT
 
           CORE_JAR="$(find libs -maxdepth 1 -name 'jruby-core-*.jar' -print -quit)"
           STDLIB_JAR="$(find libs -maxdepth 1 -name 'jruby-stdlib-*.jar' -print -quit)"
