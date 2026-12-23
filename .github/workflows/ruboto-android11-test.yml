@@ -78,6 +78,20 @@ jobs:
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -iE "Alias|SHA"
           echo "debug.keystore verified before APK build."
 
+      - name: Use Android 11 compatible JRuby runtime
+        run: |
+          set -euo pipefail
+          JRUBY_VERSION="9.4.16.1"
+          echo "Replacing JRuby 10.x (uses Java APIs unavailable on Android 11) with JRuby ${JRUBY_VERSION}."
+          rm -f libs/jruby-core-*.jar libs/jruby-stdlib-*.jar
+          curl --fail --location --retry 3 --output "libs/jruby-core-${JRUBY_VERSION}.jar" \
+            "https://repo.maven.apache.org/maven2/org/jruby/jruby-core/${JRUBY_VERSION}/jruby-core-${JRUBY_VERSION}.jar"
+          curl --fail --location --retry 3 --output "libs/jruby-stdlib-${JRUBY_VERSION}.jar" \
+            "https://repo.maven.apache.org/maven2/org/jruby/jruby-stdlib/${JRUBY_VERSION}/jruby-stdlib-${JRUBY_VERSION}.jar"
+          test -s "libs/jruby-core-${JRUBY_VERSION}.jar"
+          test -s "libs/jruby-stdlib-${JRUBY_VERSION}.jar"
+          ls -lh libs/jruby-*.jar
+
       - name: Audit project constraints (No Kotlin, No WebView/HTML/JS)
         run: |
           set -euo pipefail
