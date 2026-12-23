@@ -165,8 +165,8 @@ public class JRubyAdapter {
     }
 
     private static void setSystemProperties(Context appContext) {
-        // Android treats java.specification.version as read-only and ignores attempts to modify it.
-        // JRuby bytecode version is configured directly via jruby.bytecode.version below.
+        // JRuby 10 parses this property as an integer during startup; mirror the Ruboto 2 Android runtime setup.
+        System.setProperty("java.specification.version", "11");
         System.setProperty("jruby.backtrace.style", "normal"); // normal raw full mri
         System.setProperty("jruby.bytecode.version", "11");
         // System.setProperty("jruby.compile.backend", "DALVIK");
