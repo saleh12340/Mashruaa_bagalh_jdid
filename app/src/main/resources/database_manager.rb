@@ -31,6 +31,27 @@ class DatabaseManager
     'next_payment_seq' => '1'
   }.freeze
 
+  @schema_mutex = Mutex.new
+  @android_schema_ready = false
+  @cached_android_integrity = nil
+
+  class << self
+    def android_schema_ready?
+      @schema_mutex.synchronize { @android_schema_ready }
+    end
+
+    def cached_android_integrity
+      @schema_mutex.synchronize { @cached_android_integrity }
+    end
+
+    def mark_android_schema_ready!(integrity)
+      @schema_mutex.synchronize do
+        @android_schema_ready = true
+        @cached_android_integrity = integrity
+      end
+    end
+  end
+
   attr_reader :last_integrity
 
   def initialize(context_or_adapter)
@@ -39,7 +60,11 @@ class DatabaseManager
                else
                  AndroidSqliteAdapter.new(context_or_adapter, DB_NAME)
                end
-    ensure_schema!
+    if @adapter.is_a?(AndroidSqliteAdapter) && self.class.android_schema_ready?
+      @last_integrity = self.class.cached_android_integrity
+    else
+      ensure_schema!
+    end
   end
 
   def with_transaction(&block)
@@ -66,6 +91,9 @@ class DatabaseManager
 
     integrity = integrity_check
     @last_integrity = integrity
+    if @adapter.is_a?(AndroidSqliteAdapter) && integrity[:ok]
+      self.class.mark_android_schema_ready!(integrity)
+    end
     elapsed = [AppMetrics.monotonic_ms - started, 0].max
     AppMetrics.record_db_init(elapsed, integrity[:ok])
     AppMetrics.record_success("تهيئة SQLite بنجاح (الإصدار #{integrity[:schema_version]})") if integrity[:ok]
@@ -78,10 +106,115 @@ class DatabaseManager
     {
       items: table_exists?('items') ? @adapter.query_scalar('SELECT COUNT(*) FROM items').to_i : 0,
       customers: table_exists?('customers') ? @adapter.query_scalar('SELECT COUNT(*) FROM customers').to_i : 0,
-      invoices: table_exists?('invoices') ? @adapter.query_scalar('SELECT COUNT(*) FROM invoices').to_i : 0
+      invoices: table_exists?('invoices') ? @adapter.query_scalar('SELECT COUNT(*) FROM invoices').to_i : 0,
+      expenses: table_exists?('expenses') ? @adapter.query_scalar('SELECT COUNT(*) FROM expenses').to_i : 0
     }
   rescue StandardError
-    { items: 0, customers: 0, invoices: 0 }
+    { items: 0, customers: 0, invoices: 0, expenses: 0 }
+  end
+
+  def add_quick_item(name:, unit:, sale_price:, stock_qty: '0')
+    clean_name = name.to_s.strip
+    raise ArgumentError, 'يرجى إدخال اسم الصنف' if clean_name.empty?
+
+    clean_unit = unit.to_s.strip
+    clean_unit = SUPPORTED_UNITS.first unless SUPPORTED_UNITS.include?(clean_unit)
+
+    price_str = normalize_decimal_str(sale_price, 2, 'سعر البيع', allow_zero: true)
+    qty_str = normalize_decimal_str(stock_qty, 3, 'الكمية', allow_zero: true)
+
+    now = current_timestamp
+    started = AppMetrics.monotonic_ms
+    row_id = @adapter.insert_row('items', {
+      'name' => clean_name,
+      'unit' => clean_unit,
+      'cost_price' => '0.00',
+      'sale_price' => price_str,
+      'stock_qty' => qty_str,
+      'min_stock_qty' => '0',
+      'is_active' => 1,
+      'created_at' => now,
+      'updated_at' => now
+    })
+    elapsed = [AppMetrics.monotonic_ms - started, 0].max
+    AppMetrics.record_sqlite_write(elapsed)
+    AppMetrics.record_success("تمت إضافة الصنف: #{clean_name}")
+    { id: row_id, name: clean_name, unit: clean_unit, sale_price: price_str, stock_qty: qty_str }
+  rescue StandardError => e
+    raise ArgumentError, "الصنف «#{clean_name}» مسجل مسبقاً" if e.message.to_s =~ /UNIQUE/i
+    raise
+  end
+
+  def add_quick_customer(name:, phone: '')
+    clean_name = name.to_s.strip
+    raise ArgumentError, 'يرجى إدخال اسم العميل' if clean_name.empty?
+
+    clean_phone = normalize_digits(phone.to_s.strip)
+    now = current_timestamp
+    started = AppMetrics.monotonic_ms
+    row_id = @adapter.insert_row('customers', {
+      'name' => clean_name,
+      'phone' => clean_phone.empty? ? nil : clean_phone,
+      'credit_limit' => '0.00',
+      'opening_balance' => '0.00',
+      'current_balance' => '0.00',
+      'is_active' => 1,
+      'created_at' => now,
+      'updated_at' => now
+    })
+    elapsed = [AppMetrics.monotonic_ms - started, 0].max
+    AppMetrics.record_sqlite_write(elapsed)
+    AppMetrics.record_success("تمت إضافة العميل: #{clean_name}")
+    { id: row_id, name: clean_name, phone: clean_phone }
+  rescue StandardError => e
+    raise ArgumentError, "العميل «#{clean_name}» مسجل مسبقاً" if e.message.to_s =~ /UNIQUE/i
+    raise
+  end
+
+  def add_quick_expense(category:, amount:, description: '')
+    clean_cat = category.to_s.strip
+    raise ArgumentError, 'يرجى إدخال نوع أو بيان المصروف' if clean_cat.empty?
+
+    amount_str = normalize_decimal_str(amount, 2, 'المبلغ', allow_zero: false)
+    clean_desc = description.to_s.strip
+    now = current_timestamp
+    today = now[0, 10]
+    started = AppMetrics.monotonic_ms
+    row_id = @adapter.insert_row('expenses', {
+      'category' => clean_cat,
+      'amount' => amount_str,
+      'description' => clean_desc.empty? ? nil : clean_desc,
+      'expense_date' => today,
+      'created_at' => now
+    })
+    elapsed = [AppMetrics.monotonic_ms - started, 0].max
+    AppMetrics.record_sqlite_write(elapsed)
+    AppMetrics.record_success("تم تسجيل المصروف: #{clean_cat}")
+    { id: row_id, category: clean_cat, amount: amount_str, expense_date: today }
+  end
+
+  def recent_items(limit = 15)
+    @adapter.query_rows_hashes(
+      "SELECT id, name, unit, sale_price, stock_qty FROM items ORDER BY id DESC LIMIT #{limit.to_i}"
+    )
+  rescue StandardError
+    []
+  end
+
+  def recent_customers(limit = 15)
+    @adapter.query_rows_hashes(
+      "SELECT id, name, phone, current_balance FROM customers ORDER BY id DESC LIMIT #{limit.to_i}"
+    )
+  rescue StandardError
+    []
+  end
+
+  def recent_expenses(limit = 15)
+    @adapter.query_rows_hashes(
+      "SELECT id, category, amount, expense_date FROM expenses ORDER BY id DESC LIMIT #{limit.to_i}"
+    )
+  rescue StandardError
+    []
   end
 
   def schema_version
@@ -349,6 +482,30 @@ class DatabaseManager
 
   def current_timestamp
     Time.now.strftime('%Y-%m-%d %H:%M:%S')
+  end
+
+  def normalize_digits(text)
+    text.to_s.tr('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789')
+  end
+
+  def normalize_decimal_str(raw, scale, field_label, allow_zero: true)
+    cleaned = normalize_digits(raw.to_s).strip
+    cleaned = '0' if cleaned.empty? && allow_zero
+    raise ArgumentError, "يرجى إدخال #{field_label} بشكل صحيح" if cleaned.empty?
+
+    bd = BigDecimal(cleaned)
+    raise ArgumentError, "#{field_label} لا يمكن أن يكون سالباً" if bd.negative?
+    raise ArgumentError, "#{field_label} يجب أن يكون أكبر من صفر" if !allow_zero && bd.zero?
+
+    rounded = bd.round(scale, BigDecimal::ROUND_HALF_UP).to_s('F')
+    return rounded.sub(/\.0+\z/, '') if scale == 3 && rounded.include?('.')
+
+    whole, frac = rounded.split('.', 2)
+    "#{whole}.#{frac.to_s.ljust(scale, '0')[0, scale]}"
+  rescue ArgumentError
+    raise
+  rescue StandardError
+    raise ArgumentError, "يرجى إدخال #{field_label} رقمي صحيح"
   end
 
   def create_tables!

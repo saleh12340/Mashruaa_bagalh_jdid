@@ -4,9 +4,8 @@ require 'app_metrics'
 
 begin
   require 'ui_theme'
-  require 'ruby_runtime_probe'
   require 'database_manager'
-rescue StandardError => e
+rescue Exception => e
   AppMetrics.record_error('environment.rb', e)
 end
 

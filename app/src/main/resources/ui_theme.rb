@@ -252,4 +252,65 @@ module UiTheme
   rescue Exception
     nil
   end
+
+  def render_error_screen(activity, title_text, error)
+    return unless activity && defined?(Java::android.widget.ScrollView)
+
+    detail = if error.respond_to?(:message)
+               "#{error.class}: #{error.message}"
+             else
+               error.to_s
+             end
+    pad = dp(activity, 20)
+    scroll = Java::android.widget.ScrollView.new(activity)
+    scroll.setBackgroundColor(LIGHT_BG)
+    scroll.setFillViewport(true)
+
+    panel = Java::android.widget.LinearLayout.new(activity)
+    panel.setOrientation(Java::android.widget.LinearLayout::VERTICAL)
+    panel.setGravity(Java::android.view.Gravity::CENTER)
+    panel.setPadding(pad, pad, pad, pad)
+
+    card = Java::android.widget.LinearLayout.new(activity)
+    card.setOrientation(Java::android.widget.LinearLayout::VERTICAL)
+    card.setPadding(pad, pad, pad, pad)
+    card.setBackground(rounded_drawable(activity, CARD_WHITE, 16, RED_MAIN, 1))
+
+    title_tv = Java::android.widget.TextView.new(activity)
+    title_tv.setText(title_text.to_s)
+    title_tv.setTextColor(RED_TEXT)
+    title_tv.setTextSize(19.0)
+    apply_font(title_tv, activity, true)
+    style_rtl(title_tv)
+    card.addView(title_tv)
+
+    msg_tv = Java::android.widget.TextView.new(activity)
+    msg_tv.setText(detail)
+    msg_tv.setTextColor(TEXT_PRIMARY)
+    msg_tv.setTextSize(13.5)
+    msg_tv.setTextIsSelectable(true)
+    msg_tv.setPadding(0, dp(activity, 10), 0, dp(activity, 16))
+    apply_font(msg_tv, activity, false)
+    style_rtl(msg_tv)
+    card.addView(msg_tv)
+
+    back_btn = Java::android.widget.Button.new(activity)
+    back_btn.setText('رجوع')
+    back_btn.setTextColor(WHITE)
+    back_btn.setAllCaps(false)
+    back_btn.setMinHeight(dp(activity, 48))
+    back_btn.setBackground(ripple_drawable(activity, PRIMARY_BLUE, 12, nil, 0, 0x33FFFFFF))
+    apply_font(back_btn, activity, true)
+    bind_click(back_btn, activity) { activity.finish }
+    card.addView(back_btn)
+
+    style_rtl(card, false)
+    panel.addView(card)
+    style_rtl(panel, false)
+    scroll.addView(panel)
+    style_rtl(scroll, false)
+    activity.setContentView(scroll)
+  rescue Exception
+    show_error_dialog(activity, title_text, error)
+  end
 end

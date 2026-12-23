@@ -4,11 +4,14 @@ import android.app.ProgressDialog;
 import android.content.Context;
 
 import java.io.IOException;
+import java.util.Collections;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class ScriptLoader {
     private static final Map<String, Boolean> methodCache = new ConcurrentHashMap<String, Boolean>();
+    private static final Set<String> loadedClasses = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
 
    /**
     Return true if the Ruby class defines the given method.
@@ -121,8 +124,14 @@ public class ScriptLoader {
             if (failure[0] != null) {
                 // Leave the reporting to loadScript, which knows the component.
                 Log.e("Preloading " + rubyClassName + " failed: " + failure[0]);
+                loadedClasses.remove(rubyClassName);
+                try {
+                    JRubyAdapter.runScriptlet("Object.send(:remove_const, :" + rubyClassName + ") if Object.const_defined?(:" + rubyClassName + ")");
+                } catch (Throwable ignored) {
+                }
                 return;
             }
+            loadedClasses.add(rubyClassName);
             clearMethodCache();
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
@@ -160,7 +169,7 @@ public class ScriptLoader {
                             rubyClass = JRubyAdapter.runRubyMethod(component, "singleton_class");
                         }
                     }
-                    if (rubyClass == null || !hasBackingJavaClass) {
+                    if (rubyClass == null || !hasBackingJavaClass || !loadedClasses.contains(component.getScriptInfo().getRubyClassName())) {
                         Log.d("Loading script: " + component.getScriptInfo().getScriptName());
                         if (scriptContainsClass) {
                             Log.d("Script contains class definition");
@@ -197,7 +206,11 @@ public class ScriptLoader {
                                 t.start();
                                 t.join();
                                 if (failure[0] != null) {
+                                    loadedClasses.remove(component.getScriptInfo().getRubyClassName());
                                     throw new RuntimeException("Failed loading " + component.getScriptInfo().getScriptName(), failure[0]);
+                                }
+                                if (hasBackingJavaClass) {
+                                    loadedClasses.add(component.getScriptInfo().getRubyClassName());
                                 }
                                 clearMethodCache();
                             } catch(InterruptedException ie) {

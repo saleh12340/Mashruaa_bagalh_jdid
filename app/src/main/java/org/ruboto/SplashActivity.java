@@ -256,11 +256,6 @@ public class SplashActivity extends Activity {
         if (userIntent != null && userIntent.getComponent() != null) {
             ScriptLoader.preloadScript(userIntent.getComponent().getClassName());
         }
-        String pkg = getPackageName();
-        ScriptLoader.preloadScript(pkg + ".SettingsActivity");
-        ScriptLoader.preloadScript(pkg + ".SectionStatusActivity");
-        ScriptLoader.preloadScript(pkg + ".DiagnosticsActivity");
-        ScriptLoader.preloadScript(pkg + ".SavedRecordsActivity");
     }
 
     private void startUserActivity() {

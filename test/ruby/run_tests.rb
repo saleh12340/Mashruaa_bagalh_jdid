@@ -75,13 +75,26 @@ class InMemorySqliteTestAdapter
 
   def insert_row(table, values)
     @tables[table] ||= []
+    if table == 'items' && @tables[table].any? { |r| r['name'] == values['name'] }
+      raise StandardError, 'UNIQUE constraint failed: items.name'
+    end
+    if table == 'customers' && @tables[table].any? { |r| r['name'] == values['name'] }
+      raise StandardError, 'UNIQUE constraint failed: customers.name'
+    end
+
     id = @next_id
     @next_id += 1
-    @tables[table] << {
-      id: id,
-      user_name: values['user_name'],
-      saved_at: values['saved_at']
-    }
+    if table == 'test_entries'
+      @tables[table] << {
+        id: id,
+        user_name: values['user_name'],
+        saved_at: values['saved_at']
+      }
+    else
+      row = values.transform_keys(&:to_s)
+      row['id'] = id
+      @tables[table] << row
+    end
     id
   end
 
@@ -99,6 +112,10 @@ class InMemorySqliteTestAdapter
       (@tables['settings'] || []).select { |r| r['setting_key'] == key }.first(1)
     elsif sql.include?('FROM settings')
       (@tables['settings'] || []).sort_by { |r| r['setting_key'] }
+    elsif sql =~ /FROM\s+(items|customers|expenses)/i
+      tbl = Regexp.last_match(1).downcase
+      limit = sql =~ /LIMIT\s+(\d+)/i ? Regexp.last_match(1).to_i : 15
+      (@tables[tbl] || []).sort_by { |r| -r['id'].to_i }.first(limit)
     else
       []
     end
@@ -221,7 +238,44 @@ assert_true(DatabaseManager::SUPPORTED_UNITS.size == 8 && DatabaseManager::SUPPO
 probe = RubyRuntimeProbe.run_all(db_count: db.count_entries)
 assert_true(probe[:passed] == probe[:total] && probe[:total] >= 4, 'All runtime probe checks pass')
 
+# 6. Quick-add real SQLite CRUD operations & BigDecimal validation
+item_res = db.add_quick_item(name: 'أرز بسمتي 10 كيلو', unit: 'كيس', sale_price: '٧٥٠٠.٥', stock_qty: '١٢')
+assert_true(item_res[:sale_price] == '7500.50' && item_res[:stock_qty] == '12', 'Quick item normalizes Arabic numerals with BigDecimal')
+assert_true(db.recent_items(5).size == 1 && db.recent_items(5).first['name'] == 'أرز بسمتي 10 كيلو', 'recent_items returns newly added item')
+
+begin
+  db.add_quick_item(name: 'أرز بسمتي 10 كيلو', unit: 'كيس', sale_price: '7500', stock_qty: '1')
+  raise 'Expected ArgumentError for duplicate item'
+rescue ArgumentError => e
+  assert_true(e.message.include?('مسجل مسبقاً'), 'Duplicate item raises Arabic ArgumentError')
+end
+
+cust_res = db.add_quick_customer(name: 'محمد سالم العزي', phone: '٧٧١٢٣٤٥٦٧')
+assert_true(cust_res[:phone] == '771234567', 'Quick customer normalizes phone digits')
+assert_true(db.recent_customers(5).size == 1 && db.recent_customers(5).first['name'] == 'محمد سالم العزي', 'recent_customers returns newly added customer')
+
+begin
+  db.add_quick_customer(name: 'محمد سالم العزي', phone: '771234567')
+  raise 'Expected ArgumentError for duplicate customer'
+rescue ArgumentError => e
+  assert_true(e.message.include?('مسجل مسبقاً'), 'Duplicate customer raises Arabic ArgumentError')
+end
+
+exp_res = db.add_quick_expense(category: 'كهرباء', amount: '٢٥٠٠.٢٥', description: 'فاتورة المحل')
+assert_true(exp_res[:amount] == '2500.25', 'Quick expense normalizes Arabic decimal amount')
+assert_true(db.recent_expenses(5).size == 1 && db.recent_expenses(5).first['category'] == 'كهرباء', 'recent_expenses returns newly added expense')
+
+begin
+  db.add_quick_expense(category: 'نقل', amount: '0', description: '')
+  raise 'Expected ArgumentError for zero expense amount'
+rescue ArgumentError => e
+  assert_true(e.message.include?('المبلغ'), 'Zero expense amount raises Arabic ArgumentError')
+end
+
+summary_after = db.dashboard_summary
+assert_true(summary_after[:items] == 1 && summary_after[:customers] == 1 && summary_after[:expenses] == 1, 'dashboard_summary reflects quick-added records')
+
 db.clear_entries
 assert_true(db.count_entries == 0, 'clear_entries empties test_entries')
 
-puts "RUBY_TESTS_OK: #{probe[:passed]}/#{probe[:total]} checks passed, schema v#{db.schema_version} & 10 core tables verified."
+puts "RUBY_TESTS_OK: #{probe[:passed]}/#{probe[:total]} checks passed, schema v#{db.schema_version} & 10 core tables + quick-add CRUD verified."

@@ -79,10 +79,9 @@ public class Script {
     }
 		
     public String getContents() throws IOException {
-        InputStream is = null;
         BufferedReader buffer = null;
         try {
-            buffer = new BufferedReader(new java.io.InputStreamReader(new URL(getAbsolutePath()).openStream()), 8192);
+            buffer = new BufferedReader(new java.io.InputStreamReader(new URL(getAbsolutePath()).openStream(), "UTF-8"), 8192);
             StringBuilder source = new StringBuilder();
             while (true) {
                 String line = buffer.readLine();
@@ -92,15 +91,12 @@ public class Script {
                 source.append(line).append("\n");
             }
             return source.toString();
-		} finally {
-			if (is != null) {
-				is.close();
-			}
-			if (is != null) {
-				buffer.close();
-			}
-		}
-	}
+        } finally {
+            if (buffer != null) {
+                buffer.close();
+            }
+        }
+    }
 
     public String getName() {
         return name;

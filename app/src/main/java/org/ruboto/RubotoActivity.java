@@ -259,7 +259,11 @@ public class RubotoActivity extends android.app.Activity implements org.ruboto.R
           if (ScriptLoader.hasRubyMethod(rubyClassName, "on_create", true)) {
             JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "on_create", savedInstanceState);
           } else {
-            JRubyAdapter.runRubyMethod(scriptInfo.getRubyInstance(), "onCreate", savedInstanceState);
+            if (!onCreateSuperCalled) {
+              onCreateSuperCalled = true;
+              super.onCreate(savedInstanceState);
+            }
+            showActivityCrash(new IllegalStateException("لم يتم العثور على دالة onCreate في الشاشة: " + rubyClassName));
           }
         }
       }

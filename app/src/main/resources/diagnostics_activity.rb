@@ -4,7 +4,6 @@ require 'ruboto/toast'
 require 'app_metrics'
 require 'ui_theme'
 require 'database_manager'
-require 'ruby_runtime_probe'
 
 ruboto_import_widgets :Button, :LinearLayout, :ScrollView, :TextView
 
@@ -17,7 +16,7 @@ class DiagnosticsActivity
     refresh_diagnostics
   rescue Exception => e
     AppMetrics.record_error('DiagnosticsActivity.onCreate', e)
-    UiTheme.show_error_dialog(self, 'خطأ في شاشة التشخيص', e)
+    UiTheme.render_error_screen(self, 'خطأ في شاشة التشخيص', e)
   end
 
   def onResume
@@ -174,6 +173,7 @@ class DiagnosticsActivity
   end
 
   def refresh_diagnostics
+    require 'ruby_runtime_probe'
     snap = AppMetrics.snapshot
     integrity = @db.integrity_check
     counts = @db.table_counts

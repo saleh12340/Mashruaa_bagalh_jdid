@@ -67,7 +67,8 @@ public class RubotoJRubyVerificationTest {
                 "settings_activity.rb",
                 "diagnostics_activity.rb",
                 "section_status_activity.rb",
-                "saved_records_activity.rb"
+                "saved_records_activity.rb",
+                "quick_add_dialogs.rb"
         );
 
         ScriptingContainer container = new ScriptingContainer(

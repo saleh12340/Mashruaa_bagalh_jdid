@@ -17,7 +17,7 @@ class SettingsActivity
     refresh_toggles
   rescue Exception => e
     AppMetrics.record_error('SettingsActivity.onCreate', e)
-    UiTheme.show_error_dialog(self, 'خطأ في الإعدادات', e)
+    UiTheme.render_error_screen(self, 'خطأ في الإعدادات', e)
   end
 
   def onSaveInstanceState(out_state)

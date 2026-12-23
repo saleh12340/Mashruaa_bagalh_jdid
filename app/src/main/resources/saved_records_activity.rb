@@ -31,7 +31,7 @@ class SavedRecordsActivity
     load_records
   rescue Exception => e
     AppMetrics.record_error('SavedRecordsActivity.onCreate', e)
-    UiTheme.show_error_dialog(self, 'خطأ في السجلات المحفوظة', e)
+    UiTheme.render_error_screen(self, 'خطأ في السجلات المحفوظة', e)
   end
 
   def onResume
