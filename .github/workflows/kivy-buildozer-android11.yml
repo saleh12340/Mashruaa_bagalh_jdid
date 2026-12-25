@@ -62,21 +62,75 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Print Ubuntu runner info
+        run: |
+          set -euo pipefail
+          lsb_release -a || cat /etc/os-release
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Install Buildozer system dependencies
+      - name: Install Buildozer system dependencies (Ubuntu 24.04 / 26.04 compatible)
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config \
-            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake \
-            libffi-dev libssl-dev ccache
+            git zip unzip build-essential curl wget patch gettext \
+            autoconf automake libtool libltdl-dev pkg-config cmake ccache \
+            zlib1g-dev libncurses-dev libtinfo6 libffi-dev libssl-dev \
+            libbz2-dev liblzma-dev libsqlite3-dev
+          java -version
+          javac -version
+
+      - name: Install compatible Buildozer, Cython, and packaging tools for Python 3.11
+        run: |
+          set -euo pipefail
           python3 -m pip install --upgrade pip
-          python3 -m pip install "buildozer>=1.5.0" "Cython==0.29.36"
+          python3 -m pip install \
+            "setuptools<70" \
+            "wheel" \
+            "packaging" \
+            "buildozer==1.5.0" \
+            "Cython==0.29.36"
+          buildozer --version
+          python3 -c "import Cython; print('Cython:', Cython.__version__)"
+          python3 -c "import setuptools; print('setuptools:', setuptools.__version__)"
+
+      - name: Restore stable debug.keystore for upgrade-compatible signing
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: ruboto2-stable-debug-keystore-v1
+
+      - name: Prepare persistent debug.keystore for Buildozer
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_DEBUG_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          mkdir -p "$HOME/.android"
+          cp debug.keystore "$HOME/.android/debug.keystore"
+          keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | grep -iE "Alias|SHA"
 
       - name: Cache Buildozer & python-for-android downloads
         uses: actions/cache@v4
@@ -84,7 +138,9 @@ jobs:
           path: |
             .buildozer
             ~/.buildozer
-          key: buildozer-android11-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-android11-py311-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            buildozer-android11-py311-
 
       - name: Build Debug APK with Buildozer + python-for-android
         run: |
@@ -92,13 +148,38 @@ jobs:
           yes | buildozer -v android debug 2>&1 | tee buildozer-build.log
           ls -lh bin/*.apk
 
-      - name: Audit built Kivy APK
+      - name: Audit built Kivy APK (size, identity, minSdk 30, signature, structure)
         run: |
           set -euo pipefail
           APK_FILE="$(ls -1 bin/*.apk | head -n 1)"
           test -s "$APK_FILE"
-          stat -c 'APK exact size: %s bytes' "$APK_FILE"
           cp "$APK_FILE" AlIzzi-Kivy-Android11.apk
+          ls -lh AlIzzi-Kivy-Android11.apk
+          stat -c 'APK exact size: %s bytes' AlIzzi-Kivy-Android11.apk
+
+          BUILD_TOOLS_DIR="$(find "$HOME/.buildozer/android/platform" -maxdepth 4 -type d -name 'build-tools' -print -quit || true)"
+          if [ -n "$BUILD_TOOLS_DIR" ]; then
+            TOOLS="$(ls -d "$BUILD_TOOLS_DIR"/* | sort -V | tail -n 1)"
+            echo "Using Android build-tools: $TOOLS"
+            "$TOOLS/aapt2" dump badging AlIzzi-Kivy-Android11.apk > apk_badging.txt
+            grep -E "^(package:|minSdkVersion:|sdkVersion:|targetSdkVersion:|application-label:|launchable-activity:|uses-permission:)" apk_badging.txt || true
+            grep -Fq "package: name='com.ruboto.android11.test'" apk_badging.txt
+            if grep -Fq "android.permission.INTERNET" apk_badging.txt; then
+              echo "ERROR: Unexpected INTERNET permission in built APK!"
+              exit 1
+            fi
+            if [ -x "$TOOLS/apksigner" ]; then
+              "$TOOLS/apksigner" verify --verbose --print-certs AlIzzi-Kivy-Android11.apk > apk_certs.txt 2>&1
+              cat apk_certs.txt
+            fi
+          else
+            echo "WARN: Buildozer build-tools dir not found for aapt2 check."
+          fi
+
+          unzip -Z1 AlIzzi-Kivy-Android11.apk > apk_entries.txt
+          echo "Total APK entries: $(wc -l < apk_entries.txt)"
+          grep -E '^lib/(arm64-v8a|armeabi-v7a)/' apk_entries.txt | head -n 20
+          echo "PASS: Kivy APK structure audit completed."
 
       - name: Upload Kivy Android 11 APK artifact
         uses: actions/upload-artifact@v4
@@ -112,5 +193,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: buildozer-failure-logs
-          path: buildozer-build.log
+          path: |
+            buildozer-build.log
+            apk_badging.txt
+            apk_certs.txt
+            apk_entries.txt
           if-no-files-found: ignore

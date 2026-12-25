@@ -12,7 +12,7 @@ source.exclude_dirs = app,build,gradle,libs,test,public,.github,.gradle,.build-o
 version = 1.0
 
 # Pure offline Python/Kivy/SQLite stack — zero browser engine, zero cloud.
-requirements = python3,kivy==2.3.0,sqlite3,pyjnius,arabic-reshaper,python-bidi,pillow,reportlab
+requirements = python3,setuptools,kivy==2.3.0,sqlite3,pyjnius,arabic-reshaper,python-bidi,pillow,reportlab
 
 icon.filename = %(source.dir)s/kivy_app/assets/icon.png
 orientation = portrait
