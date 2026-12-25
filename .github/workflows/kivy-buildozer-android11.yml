@@ -1,0 +1,116 @@
+name: Python Kivy Buildozer Android 11 CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Audit pure offline Python/Kivy constraints (no WebView, no HTML, no INTERNET)
+        run: |
+          set -euo pipefail
+          if find kivy_app -type f \( -name '*.html' -o -name '*.js' -o -name '*.css' \) | grep -q .; then
+            echo "ERROR: Forbidden HTML/CSS/JS files found inside kivy_app/!"
+            exit 1
+          fi
+          if grep -rnE --exclude-dir=__pycache__ "WebView|android\.webkit" kivy_app/ main.py buildozer.spec; then
+            echo "ERROR: Forbidden WebView reference found in Kivy app!"
+            exit 1
+          fi
+          if grep -qE '^android\.permissions.*INTERNET' buildozer.spec; then
+            echo "ERROR: Unnecessary INTERNET permission found in buildozer.spec!"
+            exit 1
+          fi
+          grep -Fq "android.minapi = 30" buildozer.spec
+          grep -Fq "package.domain = com.ruboto.android11" buildozer.spec
+          grep -Fq "package.name = test" buildozer.spec
+          echo "PASS: Offline Python/Kivy constraints verified."
+
+      - name: Compile-check all Python modules
+        run: |
+          set -euo pipefail
+          python3 -m compileall -q main.py kivy_app
+
+      - name: Run full SQLite, Decimal accounting, idempotency, migration, and backup tests
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s kivy_app/tests -v
+
+  buildozer-android11-apk:
+    needs: python-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Buildozer system dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake \
+            libffi-dev libssl-dev ccache
+          python3 -m pip install --upgrade pip
+          python3 -m pip install "buildozer>=1.5.0" "Cython==0.29.36"
+
+      - name: Cache Buildozer & python-for-android downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            .buildozer
+            ~/.buildozer
+          key: buildozer-android11-${{ hashFiles('buildozer.spec') }}
+
+      - name: Build Debug APK with Buildozer + python-for-android
+        run: |
+          set -euo pipefail
+          yes | buildozer -v android debug 2>&1 | tee buildozer-build.log
+          ls -lh bin/*.apk
+
+      - name: Audit built Kivy APK
+        run: |
+          set -euo pipefail
+          APK_FILE="$(ls -1 bin/*.apk | head -n 1)"
+          test -s "$APK_FILE"
+          stat -c 'APK exact size: %s bytes' "$APK_FILE"
+          cp "$APK_FILE" AlIzzi-Kivy-Android11.apk
+
+      - name: Upload Kivy Android 11 APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlIzzi-Kivy-Android11
+          path: AlIzzi-Kivy-Android11.apk
+          if-no-files-found: error
+
+      - name: Upload Buildozer logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buildozer-failure-logs
+          path: buildozer-build.log
+          if-no-files-found: ignore
