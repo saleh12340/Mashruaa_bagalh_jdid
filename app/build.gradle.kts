@@ -16,6 +16,7 @@ android {
     versionName = providers.gradleProperty("appVersionName").orNull
       ?: if (ciRunNumber != null) "1.0.$ciRunNumber" else "1.0"
     multiDexEnabled = true
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -109,4 +110,6 @@ dependencies {
   coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
   implementation(fileTree(mapOf("dir" to "../libs", "include" to listOf("*.jar"))))
   testImplementation(libs.junit)
+  androidTestImplementation("androidx.test:runner:1.6.2")
+  androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
