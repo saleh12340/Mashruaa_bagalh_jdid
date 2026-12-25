@@ -128,7 +128,11 @@ jobs:
           jar tf "$CORE_JAR" | grep -Fx 'org/jruby/Ruby.class'
           jar tf "$CORE_JAR" | grep -Fx 'org/jruby/embed/ScriptingContainer.class'
           jar tf "$CORE_JAR" | grep -Fx 'org/jruby/runtime/Constants.class'
-          jar tf "$STDLIB_JAR" | grep -E '(^|/)json/.*\.rb$|(^|/)json\.rb
+          jar tf "$STDLIB_JAR" | grep -m 5 -E '(^|/)json/.*\.rb$|(^|/)json\.rb$'
+          ls -lh libs/jruby-*.jar
+
+          # Prove the patched runtime initializes and exercises JSON + Java interop on JVM.
+          java -cp "libs/*" org.jruby.Main -e 'require "json"; raise "JSON round-trip failed" unless JSON.parse(JSON.generate({"api" => 30, "ok" => true}))["api"] == 30; raise "Java bridge failed" unless java.lang.String.new("Ruboto").toString == "Ruboto"; puts "JRUBY_RUNTIME_SMOKE_OK: #{JRUBY_VERSION}; JSON and Java bridge passed"'
 
       - name: Audit project constraints (No Kotlin, No WebView/HTML/JS)
         run: |
