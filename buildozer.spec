@@ -1,9 +1,9 @@
 [app]
 
-# App identity preserved to match existing package and user SQLite database.
-title = Ruboto Ruby Test
-package.name = test
-package.domain = com.ruboto.android11
+# Final production identity for بقالة العزي للمواد الغذائية.
+title = بقالة العزي
+package.name = grocery
+package.domain = com.alizzi
 
 source.dir = .
 source.include_exts = py,png,ttf,db,kv
@@ -11,14 +11,16 @@ source.exclude_dirs = app,build,gradle,libs,test,public,.github,.gradle,.build-o
 
 version = 1.0
 
-# Pure offline Python/Kivy/SQLite stack — zero browser engine, zero cloud.
-requirements = python3,setuptools,kivy==2.3.0,sqlite3,pyjnius,arabic-reshaper,python-bidi,pillow,reportlab
+# Pure offline Python/Kivy/SQLite stack — zero browser engine, zero cloud, zero ReportLab.
+# PDF export uses native Android PdfDocument via pyjnius (eliminates hg.reportlab.com 403).
+# python-bidi is pinned to 0.4.2 (pure Python; 0.5+ requires Rust/maturin).
+requirements = python3,setuptools,kivy==2.3.0,sqlite3,pyjnius,arabic-reshaper,python-bidi==0.4.2,pillow
 
 icon.filename = %(source.dir)s/kivy_app/assets/icon.png
 orientation = portrait
 fullscreen = 0
 
-# Android 11 (API 30) minimum target.
+# Android 11 (API 30) minimum target with ARM64 and ARMv7 support.
 android.api = 33
 android.minapi = 30
 android.ndk = 25b

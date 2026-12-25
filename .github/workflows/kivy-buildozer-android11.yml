@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Audit pure offline Python/Kivy constraints (no WebView, no HTML, no INTERNET)
+      - name: Audit pure offline Python/Kivy constraints and final identity
         run: |
           set -euo pipefail
           if find kivy_app -type f \( -name '*.html' -o -name '*.js' -o -name '*.css' \) | grep -q .; then
@@ -38,10 +38,19 @@ jobs:
             echo "ERROR: Unnecessary INTERNET permission found in buildozer.spec!"
             exit 1
           fi
+          if grep -qE '^requirements\s*=.*reportlab' buildozer.spec; then
+            echo "ERROR: reportlab is still in buildozer.spec requirements (causes hg.reportlab.com HTTP 403)!"
+            exit 1
+          fi
+          if grep -qE 'Ruboto Ruby Test|^package\.name\s*=\s*test$' buildozer.spec; then
+            echo "ERROR: Legacy test app identity found in buildozer.spec!"
+            exit 1
+          fi
           grep -Fq "android.minapi = 30" buildozer.spec
-          grep -Fq "package.domain = com.ruboto.android11" buildozer.spec
-          grep -Fq "package.name = test" buildozer.spec
-          echo "PASS: Offline Python/Kivy constraints verified."
+          grep -Fq "package.domain = com.alizzi" buildozer.spec
+          grep -Fq "package.name = grocery" buildozer.spec
+          grep -Fq "python-bidi==0.4.2" buildozer.spec
+          echo "PASS: Offline Python/Kivy constraints, zero ReportLab, and com.alizzi.grocery identity verified."
 
       - name: Compile-check all Python modules
         run: |
@@ -108,7 +117,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: debug.keystore
-          key: ruboto2-stable-debug-keystore-v1
+          key: alizzi-grocery-debug-keystore-v1
+          restore-keys: |
+            ruboto2-stable-debug-keystore-v1
 
       - name: Prepare persistent debug.keystore for Buildozer
         env:
@@ -138,9 +149,9 @@ jobs:
           path: |
             .buildozer
             ~/.buildozer
-          key: buildozer-android11-py311-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-alizzi-py311-nopdf-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-android11-py311-
+            buildozer-alizzi-py311-nopdf-
 
       - name: Build Debug APK with Buildozer + python-for-android
         run: |
@@ -148,44 +159,45 @@ jobs:
           yes | buildozer -v android debug 2>&1 | tee buildozer-build.log
           ls -lh bin/*.apk
 
-      - name: Audit built Kivy APK (size, identity, minSdk 30, signature, structure)
+      - name: Audit built Kivy APK (size, identity, minSdk 30, signature, ARM64/ARMv7)
         run: |
           set -euo pipefail
           APK_FILE="$(ls -1 bin/*.apk | head -n 1)"
           test -s "$APK_FILE"
-          cp "$APK_FILE" AlIzzi-Kivy-Android11.apk
-          ls -lh AlIzzi-Kivy-Android11.apk
-          stat -c 'APK exact size: %s bytes' AlIzzi-Kivy-Android11.apk
+          cp "$APK_FILE" AlIzzi-Grocery-Android11.apk
+          ls -lh AlIzzi-Grocery-Android11.apk
+          stat -c 'APK exact size: %s bytes' AlIzzi-Grocery-Android11.apk
 
           BUILD_TOOLS_DIR="$(find "$HOME/.buildozer/android/platform" -maxdepth 4 -type d -name 'build-tools' -print -quit || true)"
           if [ -n "$BUILD_TOOLS_DIR" ]; then
             TOOLS="$(ls -d "$BUILD_TOOLS_DIR"/* | sort -V | tail -n 1)"
             echo "Using Android build-tools: $TOOLS"
-            "$TOOLS/aapt2" dump badging AlIzzi-Kivy-Android11.apk > apk_badging.txt
+            "$TOOLS/aapt2" dump badging AlIzzi-Grocery-Android11.apk > apk_badging.txt
             grep -E "^(package:|minSdkVersion:|sdkVersion:|targetSdkVersion:|application-label:|launchable-activity:|uses-permission:)" apk_badging.txt || true
-            grep -Fq "package: name='com.ruboto.android11.test'" apk_badging.txt
+            grep -Fq "package: name='com.alizzi.grocery'" apk_badging.txt
             if grep -Fq "android.permission.INTERNET" apk_badging.txt; then
               echo "ERROR: Unexpected INTERNET permission in built APK!"
               exit 1
             fi
             if [ -x "$TOOLS/apksigner" ]; then
-              "$TOOLS/apksigner" verify --verbose --print-certs AlIzzi-Kivy-Android11.apk > apk_certs.txt 2>&1
+              "$TOOLS/apksigner" verify --verbose --print-certs AlIzzi-Grocery-Android11.apk > apk_certs.txt 2>&1
               cat apk_certs.txt
             fi
           else
             echo "WARN: Buildozer build-tools dir not found for aapt2 check."
           fi
 
-          unzip -Z1 AlIzzi-Kivy-Android11.apk > apk_entries.txt
+          unzip -Z1 AlIzzi-Grocery-Android11.apk > apk_entries.txt
           echo "Total APK entries: $(wc -l < apk_entries.txt)"
-          grep -E '^lib/(arm64-v8a|armeabi-v7a)/' apk_entries.txt | head -n 20
-          echo "PASS: Kivy APK structure audit completed."
+          grep -q '^lib/arm64-v8a/' apk_entries.txt
+          grep -q '^lib/armeabi-v7a/' apk_entries.txt
+          echo "PASS: ARM64, ARMv7, signature, and com.alizzi.grocery APK audit completed."
 
       - name: Upload Kivy Android 11 APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AlIzzi-Kivy-Android11
-          path: AlIzzi-Kivy-Android11.apk
+          name: AlIzzi-Grocery-Android11
+          path: AlIzzi-Grocery-Android11.apk
           if-no-files-found: error
 
       - name: Upload Buildozer logs on failure

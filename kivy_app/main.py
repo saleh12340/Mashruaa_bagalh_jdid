@@ -35,7 +35,7 @@ from kivy_app.ui.screens import HomeScreen, InvoicesScreen, ItemsScreen, Parties
 
 
 class AlIzziApp(App):
-    title = "Ruboto Ruby Test"
+    title = "بقالة العزي"
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
