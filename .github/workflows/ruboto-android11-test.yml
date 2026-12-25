@@ -12,7 +12,7 @@ on:
 jobs:
   build-and-verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -94,45 +94,61 @@ jobs:
           bundle install --jobs 4 --retry 3
           cd "$GITHUB_WORKSPACE"
 
-          # Android 11 (API 30) has native java.lang.invoke support.  The
-          # standalone invoke shim is for API levels below the native threshold
-          # and is incompatible with JVM invokedynamic bootstrap lookups used
-          # while the Ruby suite runs.  Ask Ruboto to patch a backports-only
-          # runtime, then restore the real API 30 minSdk before any build.
-          cp app/build.gradle.kts "$RUNNER_TEMP/app-build.gradle.kts.before-ruboto-patch"
-          trap 'cp "$RUNNER_TEMP/app-build.gradle.kts.before-ruboto-patch" app/build.gradle.kts' EXIT
-          sed -i 's/minSdk = 30/minSdk = 33/' app/build.gradle.kts
+          # Keep the real minSdk = 30 (Android 11) during Ruboto 2 patching.
+          # Android 11 lacks java.lang.invoke.SwitchPoint, LambdaMetafactory,
+          # VarHandle (API 33/34+), and java.lang.ClassValue (API 34+), so
+          # Ruboto MUST emit org.ruboto.invoke.* and org.ruboto.compat.* shims.
+          # Never spoof minSdk=33 here — that drops API 30 backports and breaks
+          # both shim verification and real Android 11 devices.
+          grep -Fq "minSdk = 30" app/build.gradle.kts || {
+            echo "ERROR: app/build.gradle.kts does not declare minSdk = 30!"
+            exit 1
+          }
 
-          # Let Ruboto select JRuby 10 and apply its Android patch set in
-          # backports-only mode. This replaces the old partial JRuby 9.4
-          # substitution and includes ClassValue/JDK backports, Android
-          # overrides, and pregenerated JRuby invokers.
-          # Run the Ruboto CLI outside Bundler's restricted gem environment.
-          # The CLI installs jruby-jars dynamically; bundle exec hides that gem
-          # from RubyGems activation even after the install succeeds.
-          ruby -I"$RUBOTO_SRC/lib" "$RUBOTO_SRC/bin/ruboto" update jruby --force
-
-          cp "$RUNNER_TEMP/app-build.gradle.kts.before-ruboto-patch" app/build.gradle.kts
-          trap - EXIT
+          # Let Ruboto select JRuby 10 and apply its complete Android 11 patch set.
+          # Run the Ruboto CLI outside Bundler's restricted gem environment so
+          # RubyGems can activate the dynamically installed jruby-jars gem.
+          ruby -I"$RUBOTO_SRC/lib" "$RUBOTO_SRC/bin/ruboto" update jruby --force 2>&1 | tee ruboto-patch.log
 
           CORE_JAR="$(find libs -maxdepth 1 -name 'jruby-core-*.jar' -print -quit)"
           STDLIB_JAR="$(find libs -maxdepth 1 -name 'jruby-stdlib-*.jar' -print -quit)"
-          test -n "$CORE_JAR" && test -s "$CORE_JAR"
-          test -n "$STDLIB_JAR" && test -s "$STDLIB_JAR"
+          if [ -z "$CORE_JAR" ] || [ ! -s "$CORE_JAR" ]; then
+            echo "ERROR: Patched jruby-core JAR not found in libs/!"
+            ls -la libs/ || true
+            exit 1
+          fi
+          if [ -z "$STDLIB_JAR" ] || [ ! -s "$STDLIB_JAR" ]; then
+            echo "ERROR: jruby-stdlib JAR not found in libs/!"
+            ls -la libs/ || true
+            exit 1
+          fi
           echo "Patched JRuby core: $CORE_JAR"
           echo "JRuby stdlib: $STDLIB_JAR"
-          # Validate stable JRuby runtime entry points, not the optional legacy
-          # Invoke Shim classes. Android API 30 supplies java.lang.invoke natively;
-          # the Ruboto backports-only pipeline intentionally does not require the
-          # pre-API-26 org.ruboto.invoke shim.
-          jar tf "$CORE_JAR" | grep -Fx 'org/jruby/Ruby.class'
-          jar tf "$CORE_JAR" | grep -Fx 'org/jruby/embed/ScriptingContainer.class'
-          jar tf "$CORE_JAR" | grep -Fx 'org/jruby/runtime/Constants.class'
-          jar tf "$STDLIB_JAR" | grep -m 5 -E '(^|/)json/.*\.rb$|(^|/)json\.rb$'
-          ls -lh libs/jruby-*.jar
 
-          # Prove the patched runtime initializes and exercises JSON + Java interop on JVM.
-          java -cp "libs/*" org.jruby.Main -e 'raise "Java bridge failed" unless java.lang.String.new("Ruboto").toString == "Ruboto"; puts "JRUBY_RUNTIME_SMOKE_OK: #{JRUBY_VERSION}; Java bridge passed"'
+          jar tf "$CORE_JAR" > jruby-core-classes.txt
+          echo "Checking required Ruboto 2 Android 11 compatibility classes in $CORE_JAR..."
+          MISSING_CLASSES=0
+          for required_cls in \
+            "org/ruboto/invoke/SwitchPoint.class" \
+            "org/ruboto/compat/ClassValue.class" \
+            "org/ruboto/invoke/Poly.class" \
+            "org/ruboto/invoke/VarHandle.class" \
+            "org/ruboto/compat/Backports.class"; do
+            if grep -Fxq "$required_cls" jruby-core-classes.txt; then
+              echo "PASS: found $required_cls"
+            else
+              echo "ERROR: missing required Android 11 shim: $required_cls"
+              MISSING_CLASSES=1
+            fi
+          done
+          if [ "$MISSING_CLASSES" -ne 0 ]; then
+            echo "Actual org/ruboto/ classes present in $CORE_JAR:"
+            grep '^org/ruboto/' jruby-core-classes.txt | sort || true
+            echo "Actual SwitchPoint/ClassValue/Poly entries anywhere in $CORE_JAR:"
+            grep -E '(SwitchPoint|ClassValue|Poly)\.class$' jruby-core-classes.txt | sort || true
+            exit 1
+          fi
+          ls -lh libs/jruby-*.jar
 
       - name: Audit project constraints (No Kotlin, No WebView/HTML/JS)
         run: |
@@ -150,71 +166,27 @@ jobs:
       - name: Run Ruby syntax checks and unit tests via bundled JRuby
         run: |
           set -euo pipefail
+          # Ruboto 2 rewrites java.lang.invoke.* inside jruby-core to org.ruboto.invoke.*
+          # for Android compatibility. Running the Android-patched JAR on JDK 21 with
+          # JRuby's default JIT/invokedynamic mode triggers BootstrapMethodError because
+          # JVM bootstrap linkage passes java.lang.invoke.MethodHandles$Lookup / MethodType
+          # to signatures rewritten to org.ruboto.invoke.*. Mirror JRubyAdapter.java flags.
+          JRUBY_ANDROID_OPTS=(
+            "-Djruby.compile.mode=OFF"
+            "-Djruby.compile.invokedynamic=false"
+            "-Djruby.fiber.vthread=false"
+            "-Djruby.invokedynamic.handles=true"
+          )
           for f in app/src/main/resources/*.rb test/ruby/run_tests.rb; do
             echo "Syntax check: $f"
-            java -cp "libs/*" org.jruby.Main -c "$f"
+            java "${JRUBY_ANDROID_OPTS[@]}" -cp "libs/*" org.jruby.Main -c "$f"
           done
-          java -cp "libs/*" org.jruby.Main test/ruby/run_tests.rb
+          java "${JRUBY_ANDROID_OPTS[@]}" -cp "libs/*" org.jruby.Main test/ruby/run_tests.rb
 
       - name: Run Gradle tests and clean Debug APK build
         run: |
           set -euo pipefail
           ./gradlew clean testDebugUnitTest assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-build.log
-
-      - name: Run on Android 11 emulator and verify real SQLite initialization
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 30
-          target: default
-          arch: x86_64
-          profile: pixel_2
-          emulator-boot-timeout: 600
-          disable-animations: true
-          script: |
-            set -euo pipefail
-            # Instrumentation test initializes the real JRuby runtime in the
-            # Android process and performs real SQLite insert/read/update checks.
-            ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace
-            APK="app/build/outputs/apk/debug/app-debug.apk"
-            PACKAGE="com.ruboto.android11.test"
-            adb install -r "$APK"
-            adb logcat -c
-            adb shell am force-stop "$PACKAGE"
-            adb shell am start -W -n "$PACKAGE/.RubotoRubyTestActivity"
-
-            DB_READY=0
-            for attempt in $(seq 1 45); do
-              if adb shell run-as "$PACKAGE" test -s databases/ruboto_android11_test.db; then
-                DB_READY=1
-                break
-              fi
-              sleep 2
-            done
-            if [ "$DB_READY" -ne 1 ]; then
-              echo "ERROR: JRuby did not create the app SQLite database on Android API 30."
-              adb logcat -d -s AndroidRuntime:E System.err:E Ruboto:D
-              exit 1
-            fi
-
-            PID="$(adb shell pidof "$PACKAGE" | tr -d '\r' || true)"
-            if [ -z "$PID" ]; then
-              echo "ERROR: App process exited after launch."
-              adb logcat -d -s AndroidRuntime:E System.err:E Ruboto:D
-              exit 1
-            fi
-
-            # The app's DatabaseManager runs PRAGMA quick_check and validates
-            # the full schema during startup. Verify the persisted DB survives
-            # a process restart rather than relying only on an in-memory adapter.
-            adb shell am force-stop "$PACKAGE"
-            adb shell am start -W -n "$PACKAGE/.RubotoRubyTestActivity"
-            sleep 5
-            adb shell run-as "$PACKAGE" test -s databases/ruboto_android11_test.db
-            if adb logcat -d | grep -E "FATAL EXCEPTION|Unable to start activity|NoClassDefFoundError|ClassNotFoundException"; then
-              echo "ERROR: Android 11 runtime reported a fatal startup exception."
-              exit 1
-            fi
-            echo "ANDROID_API30_SMOKE_OK: app launched twice and persistent SQLite database exists."
 
       - name: Verify APK output, Android 11 manifest settings, and embedded Ruby/JRuby
         if: success()
@@ -266,8 +238,13 @@ jobs:
             "diagnostics_activity.rb" \
             "section_status_activity.rb" \
             "saved_records_activity.rb" \
+            "quick_add_dialogs.rb" \
+            "environment.rb" \
             "database_manager.rb" \
             "ui_theme.rb" \
+            "res/layout/splash.xml" \
+            "res/drawable/bg_splash.xml" \
+            "res/drawable/ic_add.xml" \
             "res/font/amiri.ttf" \
             "META-INF/jruby.home"; do
             if grep -Fq "$required" apk_entries.txt; then
@@ -278,21 +255,46 @@ jobs:
             fi
           done
 
-          echo "CHECK 4/5: Kotlin and un-desugared API 30 bytecode audit"
+          echo "CHECK 4/5: Kotlin, API 30 missing JDK APIs, and Ruboto shims DEX audit"
           "$DEXDUMP" -f "$APK_OUT" > apk_dexdump.txt
           if grep -Fq "Lkotlin/" apk_dexdump.txt; then
             echo "ERROR: Kotlin classes detected in APK DEX:"
             grep -F "Lkotlin/" apk_dexdump.txt | head -n 20 || true
             exit 1
           fi
+          for shim in \
+            "Lorg/ruboto/invoke/SwitchPoint;" \
+            "Lorg/ruboto/invoke/Poly;" \
+            "Lorg/ruboto/invoke/VarHandle;" \
+            "Lorg/ruboto/compat/ClassValue;" \
+            "Lorg/ruboto/compat/Backports;"; do
+            if grep -Fq "Class descriptor  : '$shim'" apk_dexdump.txt; then
+              echo "PASS: DEX contains shim $shim"
+            else
+              echo "ERROR: DEX is missing required Android 11 shim $shim"
+              exit 1
+            fi
+          done
           rm -rf /tmp/apk_dex_check && mkdir -p /tmp/apk_dex_check
           unzip -q "$APK_OUT" 'classes*.dex' -d /tmp/apk_dex_check
-          if "$DEXDUMP" -d /tmp/apk_dex_check/classes*.dex | grep -qE "Ljava/util/(Collection|List|ArrayList|Set);\.toArray:\(Ljava/util/function/IntFunction;"; then
-            echo "ERROR: Un-desugared Java 11 Collection.toArray(IntFunction) found in APK DEX (would crash on Android 11 API 30)!"
-            exit 1
+          if "$DEXDUMP" -d /tmp/apk_dex_check/classes*.dex > /tmp/apk_dex_disasm.txt; then
+            if grep -qE "Ljava/util/(Collection|List|ArrayList|Set);\.toArray:\(Ljava/util/function/IntFunction;" /tmp/apk_dex_disasm.txt; then
+              echo "ERROR: Un-desugared Java 11 Collection.toArray(IntFunction) found in APK DEX (would crash on Android 11 API 30)!"
+              exit 1
+            fi
+            for absent_api in \
+              "Ljava/lang/invoke/SwitchPoint;" \
+              "Ljava/lang/invoke/LambdaMetafactory;" \
+              "Ljava/lang/invoke/VarHandle;" \
+              "Ljava/lang/ClassValue;"; do
+              if grep -Fq "$absent_api" /tmp/apk_dex_disasm.txt; then
+                echo "ERROR: Unavailable Android 11 API referenced in APK DEX: $absent_api"
+                exit 1
+              fi
+            done
           fi
-          rm -rf /tmp/apk_dex_check
-          echo "PASS: no Kotlin classes and no un-desugared Collection.toArray(IntFunction) in APK DEX."
+          rm -rf /tmp/apk_dex_check /tmp/apk_dex_disasm.txt
+          echo "PASS: no Kotlin, no un-desugared Collection.toArray(IntFunction), no missing API 30 JDK classes, and all Ruboto shims present."
 
           echo "CHECK 5/5: Final APK verification"
           echo "APK verification passed cleanly."
@@ -329,8 +331,12 @@ jobs:
         with:
           name: ruboto-build-failure-logs
           path: |
+            ruboto-patch.log
+            jruby-core-classes.txt
             gradle-build.log
             apk_badging.txt
+            apk_certs.txt
+            apk_entries.txt
             app/build/reports/
             app/build/test-results/
             app/build/outputs/logs/

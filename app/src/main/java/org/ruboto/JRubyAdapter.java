@@ -102,6 +102,7 @@ public class JRubyAdapter {
                 // Bundled gems are loaded via the load path instead.
                 org.jruby.RubyInstanceConfig config = new org.jruby.RubyInstanceConfig();
                 config.setDisableGems(true);
+                config.setCompileMode(org.jruby.RubyInstanceConfig.CompileMode.OFF);
                 if (appContext.getFilesDir() != null) {
                     config.setCurrentDirectory(appContext.getFilesDir().getPath());
                 }

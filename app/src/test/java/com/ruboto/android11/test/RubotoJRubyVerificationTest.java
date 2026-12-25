@@ -54,6 +54,19 @@ public class RubotoJRubyVerificationTest {
         assertFalse("Kotlin files must not exist", containsFilesWithExtension(srcMain, ".kt"));
     }
 
+    private ScriptingContainer newAndroidCompatibleContainer() {
+        System.setProperty("jruby.compile.mode", "OFF");
+        System.setProperty("jruby.compile.invokedynamic", "false");
+        System.setProperty("jruby.fiber.vthread", "false");
+        System.setProperty("jruby.invokedynamic.handles", "true");
+        ScriptingContainer container = new ScriptingContainer(
+                LocalContextScope.SINGLETON,
+                LocalVariableBehavior.TRANSIENT
+        );
+        container.setCompileMode(org.jruby.RubyInstanceConfig.CompileMode.OFF);
+        return container;
+    }
+
     @Test
     public void verifyAllRubyScriptsParseCleanlyInJRuby10() throws Exception {
         File resourcesDir = resolveResourcesDir();
@@ -71,11 +84,12 @@ public class RubotoJRubyVerificationTest {
                 "quick_add_dialogs.rb"
         );
 
-        ScriptingContainer container = new ScriptingContainer(
-                LocalContextScope.SINGLETON,
-                LocalVariableBehavior.TRANSIENT
-        );
+        ScriptingContainer container = newAndroidCompatibleContainer();
         try {
+            assertEquals(
+                    org.jruby.RubyInstanceConfig.CompileMode.OFF,
+                    container.getCompileMode()
+            );
             for (String scriptName : scripts) {
                 File scriptFile = new File(resourcesDir, scriptName);
                 assertTrue("Missing Ruby script: " + scriptFile.getPath(), scriptFile.isFile());
@@ -94,10 +108,7 @@ public class RubotoJRubyVerificationTest {
         File suiteFile = new File(root, "test/ruby/run_tests.rb");
         assertTrue("Missing Ruby test suite: " + suiteFile.getPath(), suiteFile.isFile());
 
-        ScriptingContainer container = new ScriptingContainer(
-                LocalContextScope.SINGLETON,
-                LocalVariableBehavior.TRANSIENT
-        );
+        ScriptingContainer container = newAndroidCompatibleContainer();
         try {
             byte[] bytes = Files.readAllBytes(suiteFile.toPath());
             String code = new String(bytes, StandardCharsets.UTF_8);

@@ -281,7 +281,26 @@ end
 summary_after = db.dashboard_summary
 assert_true(summary_after[:items] == 1 && summary_after[:customers] == 1 && summary_after[:expenses] == 1, 'dashboard_summary reflects quick-added records')
 
+# 7. Idempotent re-initialization preserves all rows without duplicate defaults/version rows
+settings_count_before = adapter.tables['settings'].size
+version_count_before = adapter.tables['database_version'].size
+db_reinit = DatabaseManager.new(adapter)
+assert_true(db_reinit.schema_version == DatabaseManager::DB_SCHEMA_VERSION, 'Re-initialized DB keeps schema v2')
+assert_true(db_reinit.count_entries == 3, 'Re-initialization preserves test_entries rows')
+assert_true(db_reinit.dashboard_summary[:items] == 1 && db_reinit.dashboard_summary[:customers] == 1, 'Re-initialization preserves items & customers')
+assert_true(adapter.tables['settings'].size == settings_count_before, 'Re-initialization does not duplicate settings')
+assert_true(adapter.tables['database_version'].size == version_count_before, 'Re-initialization does not duplicate database_version')
+assert_true(DatabaseManager::REQUIRED_TABLES.size == 11, 'All 11 required tables are registered')
+
+# Stress query_scalar across >100 calls to confirm no JIT/invokedynamic regression under Android runtime flags
+120.times { assert_true(adapter.query_scalar('SELECT COUNT(*) FROM items') == 1, 'Repeated query_scalar returns accurate count') }
+
 db.clear_entries
 assert_true(db.count_entries == 0, 'clear_entries empties test_entries')
 
-puts "RUBY_TESTS_OK: #{probe[:passed]}/#{probe[:total]} checks passed, schema v#{db.schema_version} & 10 core tables + quick-add CRUD verified."
+compile_mode = if defined?(Java::org.jruby.Ruby)
+                 Java::org.jruby.Ruby.getGlobalRuntime.getInstanceConfig.getCompileMode.to_s
+               else
+                 'unknown'
+               end
+puts "RUBY_TESTS_OK: #{probe[:passed]}/#{probe[:total]} checks passed, schema v#{db.schema_version}, 11 tables, idempotent re-init & quick-add CRUD verified (compile_mode=#{compile_mode})."
