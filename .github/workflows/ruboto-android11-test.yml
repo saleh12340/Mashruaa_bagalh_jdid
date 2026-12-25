@@ -1,4 +1,4 @@
-name: Ruboto2 Android 11 Test CI
+name: Pure Java 17 Android 11 CI
 
 on:
   push:
@@ -12,25 +12,25 @@ on:
 jobs:
   build-and-verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
           cache: gradle
 
-      - name: Set up Android SDK (platform-tools without legacy tools)
+      - name: Set up Android SDK (platform-tools)
         uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
 
-      - name: Install Android 11 (API 30), Compile SDK 36, and Build Tools 35.0.0
+      - name: Install Android 11 (API 30), Compile SDK 36, and Build Tools
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
@@ -38,11 +38,8 @@ jobs:
             echo "ERROR: Neither ANDROID_SDK_ROOT nor ANDROID_HOME is set after setup-android."
             exit 1
           fi
-          echo "Using Android SDK root: $SDK_ROOT"
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-30" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0"
-          echo "Installed SDK packages:"
-          sdkmanager --list_installed
 
       - name: Restore stable debug.keystore for upgrade-compatible signing
         uses: actions/cache@v4
@@ -50,7 +47,7 @@ jobs:
           path: debug.keystore
           key: ruboto2-stable-debug-keystore-v1
 
-      - name: Set Gradle Wrapper permissions and prepare persistent debug.keystore
+      - name: Prepare Gradle wrapper and persistent debug.keystore
         env:
           ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
         run: |
@@ -58,10 +55,8 @@ jobs:
           chmod +x gradlew
           ./gradlew --version
           if [ -n "${ANDROID_DEBUG_KEYSTORE_BASE64:-}" ]; then
-            echo "Decoding permanent debug.keystore from ANDROID_DEBUG_KEYSTORE_BASE64 secret..."
             echo "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
           elif [ ! -f debug.keystore ]; then
-            echo "Generating initial debug.keystore (will be cached for future upgrade builds)..."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -71,264 +66,156 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-          else
-            echo "Reusing cached debug.keystore so APK upgrades install over previous versions."
           fi
           test -s debug.keystore
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -iE "Alias|SHA"
-          echo "debug.keystore verified before APK build."
 
-      - name: Set up Ruby for the official Ruboto Android JRuby patcher
-        uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: '3.3'
-          bundler-cache: false
-
-      - name: Build Android 11 compatible JRuby runtime with Ruboto 2 patch pipeline
+      - name: Audit pure Java 17 constraints (No Ruboto, JRuby, Kotlin sources, or WebView)
         run: |
           set -euo pipefail
-          RUBOTO_SRC="$RUNNER_TEMP/ruboto"
-          git clone --depth 1 https://github.com/Largo/ruboto.git "$RUBOTO_SRC"
-          cd "$RUBOTO_SRC"
-          gem install bundler --no-document
-          bundle install --jobs 4 --retry 3
-          cd "$GITHUB_WORKSPACE"
-
-          # Keep the real minSdk = 30 (Android 11) during Ruboto 2 patching.
-          # Android 11 lacks java.lang.invoke.SwitchPoint, LambdaMetafactory,
-          # VarHandle (API 33/34+), and java.lang.ClassValue (API 34+), so
-          # Ruboto MUST emit org.ruboto.invoke.* and org.ruboto.compat.* shims.
-          # Never spoof minSdk=33 here — that drops API 30 backports and breaks
-          # both shim verification and real Android 11 devices.
-          grep -Fq "minSdk = 30" app/build.gradle.kts || {
-            echo "ERROR: app/build.gradle.kts does not declare minSdk = 30!"
-            exit 1
-          }
-
-          # Let Ruboto select JRuby 10 and apply its complete Android 11 patch set.
-          # Run the Ruboto CLI outside Bundler's restricted gem environment so
-          # RubyGems can activate the dynamically installed jruby-jars gem.
-          ruby -I"$RUBOTO_SRC/lib" "$RUBOTO_SRC/bin/ruboto" update jruby --force 2>&1 | tee ruboto-patch.log
-
-          CORE_JAR="$(find libs -maxdepth 1 -name 'jruby-core-*.jar' -print -quit)"
-          STDLIB_JAR="$(find libs -maxdepth 1 -name 'jruby-stdlib-*.jar' -print -quit)"
-          if [ -z "$CORE_JAR" ] || [ ! -s "$CORE_JAR" ]; then
-            echo "ERROR: Patched jruby-core JAR not found in libs/!"
-            ls -la libs/ || true
+          if find app/src -type f \( -name '*.rb' -o -name '*.kt' -o -name '*.kts' -o -name '*.html' -o -name '*.css' -o -name '*.js' \) | grep -q .; then
+            echo "ERROR: Forbidden Ruby, Kotlin, or Web UI source files found in app/src!"
             exit 1
           fi
-          if [ -z "$STDLIB_JAR" ] || [ ! -s "$STDLIB_JAR" ]; then
-            echo "ERROR: jruby-stdlib JAR not found in libs/!"
-            ls -la libs/ || true
+          if find libs -type f -name 'jruby-*.jar' 2>/dev/null | grep -q .; then
+            echo "ERROR: Forbidden JRuby JAR found in libs/!"
             exit 1
           fi
-          echo "Patched JRuby core: $CORE_JAR"
-          echo "JRuby stdlib: $STDLIB_JAR"
-
-          jar tf "$CORE_JAR" > jruby-core-classes.txt
-          echo "Checking required Ruboto 2 Android 11 compatibility classes in $CORE_JAR..."
-          MISSING_CLASSES=0
-          for required_cls in \
-            "org/ruboto/invoke/SwitchPoint.class" \
-            "org/ruboto/compat/ClassValue.class" \
-            "org/ruboto/invoke/Poly.class" \
-            "org/ruboto/invoke/VarHandle.class" \
-            "org/ruboto/compat/Backports.class"; do
-            if grep -Fxq "$required_cls" jruby-core-classes.txt; then
-              echo "PASS: found $required_cls"
-            else
-              echo "ERROR: missing required Android 11 shim: $required_cls"
-              MISSING_CLASSES=1
-            fi
-          done
-          if [ "$MISSING_CLASSES" -ne 0 ]; then
-            echo "Actual org/ruboto/ classes present in $CORE_JAR:"
-            grep '^org/ruboto/' jruby-core-classes.txt | sort || true
-            echo "Actual SwitchPoint/ClassValue/Poly entries anywhere in $CORE_JAR:"
-            grep -E '(SwitchPoint|ClassValue|Poly)\.class$' jruby-core-classes.txt | sort || true
+          if grep -rnE "org\.ruboto\.|org\.jruby\.|WebView|androidx\.compose" app/src/main/ app/src/androidTest/ build.gradle.kts app/build.gradle.kts gradle/libs.versions.toml; then
+            echo "ERROR: Forbidden Ruboto/JRuby/WebView/Compose reference found!"
             exit 1
           fi
-          ls -lh libs/jruby-*.jar
+          grep -Fq "minSdk = 30" app/build.gradle.kts
+          grep -Fq "targetSdk = 30" app/build.gradle.kts
+          grep -Fq 'applicationId = "com.ruboto.android11.test"' app/build.gradle.kts
+          echo "PASS: Pure Java 17 native Android constraints verified."
 
-      - name: Audit project constraints (No Kotlin, No WebView/HTML/JS)
+      - name: Run unit tests, compile androidTest, and build Debug APK
         run: |
           set -euo pipefail
-          if find app/src -type f \( -name '*.kt' -o -name '*.kts' -o -name '*.html' -o -name '*.css' -o -name '*.js' \) | grep -q .; then
-            echo "ERROR: Forbidden Kotlin or Web UI source files found in app/src!"
-            exit 1
-          fi
-          if grep -rnE "WebView|androidx\.compose|kotlinx" app/src/ build.gradle.kts app/build.gradle.kts gradle/libs.versions.toml; then
-            echo "ERROR: Forbidden WebView/Compose/Kotlin reference found!"
-            exit 1
-          fi
-          echo "Constraint audit passed: pure Ruboto/JRuby Android project."
+          ./gradlew clean testDebugUnitTest compileDebugAndroidTestJavaWithJavac assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-build.log
 
-      - name: Run Ruby syntax checks and unit tests (Host JVM stock JRuby + Android-patched smoke check)
-        run: |
-          set -euo pipefail
-          # Ruboto 2 patches libs/jruby-core-*.jar for Android 11 (minSdk=30):
-          #  1) Rewrites java.lang.invoke.* -> org.ruboto.invoke.*
-          #  2) Replaces SwitchPointInvalidator.getData() with a lightweight Object sentinel
-          #     because Android lacks java.lang.invoke.SwitchPoint.
-          # Running that Android-patched JAR on JDK 21 with JIT/invokedynamic triggers:
-          #  - BootstrapMethodError (MethodHandles$Lookup / MethodType mismatch)
-          #  - ClassCastException at InvokeSite.java:805 (Object cannot be cast to SwitchPoint)
-          #
-          # Properly separate environments WITHOUT modifying libs/ or weakening tests:
-          #  (A) Host JVM pure Ruby suite runs on UNPATCHED stock JRuby of the exact same
-          #      version from the jruby-jars gem installed by Ruboto (never bundled in APK).
-          #  (B) Android-patched libs/jruby-*.jar is smoke-tested with the exact runtime
-          #      flags configured in JRubyAdapter.java (compile.mode=OFF, indy=false).
-          CORE_JAR="$(find libs -maxdepth 1 -name 'jruby-core-*.jar' -print -quit)"
-          JRUBY_VER="$(basename "$CORE_JAR" | sed -E 's/^jruby-core-(.+)\.jar$/\1/')"
-          echo "Detected JRuby version from libs/: $JRUBY_VER"
-
-          HOST_JRUBY_DIR="$RUNNER_TEMP/jruby-jvm"
-          rm -rf "$HOST_JRUBY_DIR" && mkdir -p "$HOST_JRUBY_DIR"
-          JRUBY_GEM_DIR="$(JRUBY_VER="$JRUBY_VER" ruby -e 'spec = Gem::Specification.find_by_name("jruby-jars", ENV["JRUBY_VER"]); puts spec.full_gem_path' 2>/dev/null || true)"
-          if [ -n "$JRUBY_GEM_DIR" ] && [ -d "$JRUBY_GEM_DIR/lib" ] && ls "$JRUBY_GEM_DIR"/lib/jruby-*.jar >/dev/null 2>&1; then
-            echo "Using unpatched stock JRuby JARs from jruby-jars $JRUBY_VER gem: $JRUBY_GEM_DIR/lib"
-            cp "$JRUBY_GEM_DIR"/lib/jruby-*.jar "$HOST_JRUBY_DIR/"
-          else
-            echo "Downloading unpatched stock JRuby $JRUBY_VER JARs from Maven Central for host JVM tests..."
-            curl -fsSL "https://repo1.maven.org/maven2/org/jruby/jruby-core/${JRUBY_VER}/jruby-core-${JRUBY_VER}.jar" -o "$HOST_JRUBY_DIR/jruby-core-${JRUBY_VER}.jar"
-            curl -fsSL "https://repo1.maven.org/maven2/org/jruby/jruby-stdlib/${JRUBY_VER}/jruby-stdlib-${JRUBY_VER}.jar" -o "$HOST_JRUBY_DIR/jruby-stdlib-${JRUBY_VER}.jar"
-          fi
-          ls -lh "$HOST_JRUBY_DIR"
-
-          echo "=== (A) Pure Ruby syntax checks & tests on UNPATCHED host JVM JRuby $JRUBY_VER ==="
-          for f in app/src/main/resources/*.rb test/ruby/run_tests.rb; do
-            echo "Syntax check: $f"
-            java -cp "$HOST_JRUBY_DIR/*" org.jruby.Main -c "$f"
-          done
-          java -cp "$HOST_JRUBY_DIR/*" org.jruby.Main test/ruby/run_tests.rb
-
-          echo "=== (B) Android-patched libs/jruby-*.jar verification with JRubyAdapter.java flags ==="
-          JRUBY_ANDROID_OPTS=(
-            "-Djruby.compile.mode=OFF"
-            "-Djruby.compile.invokedynamic=false"
-            "-Djruby.fiber.vthread=false"
-            "-Djruby.invokedynamic.handles=true"
-          )
-          java "${JRUBY_ANDROID_OPTS[@]}" -cp "libs/*" org.jruby.Main test/ruby/run_tests.rb
-
-      - name: Run Gradle tests and clean Debug APK build
-        run: |
-          set -euo pipefail
-          ./gradlew clean testDebugUnitTest assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-build.log
-
-      - name: Verify APK output, Android 11 manifest settings, and embedded Ruby/JRuby
-        if: success()
+      - name: Audit Debug APK (identity, signature, size, zero Ruby/Ruboto/JRuby, API 30 safety)
         run: |
           set -euo pipefail
           APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
-          APK_OUT="Ruboto2-Android11-Test.apk"
-          if [ ! -f "$APK_SRC" ]; then
-            echo "ERROR: Expected APK not found at $APK_SRC"
-            find app/build -maxdepth 4 2>/dev/null || true
-            exit 1
-          fi
-
+          APK_OUT="AlIzzi-Java-Android11.apk"
+          test -f "$APK_SRC"
           cp "$APK_SRC" "$APK_OUT"
           ls -lh "$APK_OUT"
           stat -c 'APK exact size: %s bytes' "$APK_OUT"
 
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
-          # Use the same Build Tools generation as the installed compile SDK.
-          TOOLS="${SDK_ROOT}/build-tools/36.0.0"
+          TOOLS="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}/build-tools/36.0.0"
           AAPT2="${TOOLS}/aapt2"
           DEXDUMP="${TOOLS}/dexdump"
           APKSIGNER="${TOOLS}/apksigner"
 
-          echo "CHECK 1/5: APK manifest and package identity"
           "$AAPT2" dump badging "$APK_OUT" > apk_badging.txt
-          cat apk_badging.txt
           grep -Fq "package: name='com.ruboto.android11.test'" apk_badging.txt
           grep -Fq "minSdkVersion:'30'" apk_badging.txt
           grep -Fq "targetSdkVersion:'30'" apk_badging.txt
           grep -Fq "application-label:'Ruboto Ruby Test'" apk_badging.txt
-          echo "PASS: package, label, minSdk 30 and targetSdk 30."
 
-          echo "CHECK 2/5: APK signature"
-          if "$APKSIGNER" verify --verbose --print-certs "$APK_OUT" > apk_certs.txt 2>&1; then
-            cat apk_certs.txt
-            echo "PASS: APK signature verified."
-          else
-            cat apk_certs.txt
-            echo "ERROR: APK signature verification failed."
-            exit 1
-          fi
+          "$APKSIGNER" verify --verbose --print-certs "$APK_OUT" > apk_certs.txt 2>&1
+          cat apk_certs.txt
 
-          echo "CHECK 3/5: Embedded Ruby scripts and JRuby runtime"
           unzip -Z1 "$APK_OUT" > apk_entries.txt
-          for required in \
-            "ruboto_ruby_test_activity.rb" \
-            "settings_activity.rb" \
-            "diagnostics_activity.rb" \
-            "section_status_activity.rb" \
-            "saved_records_activity.rb" \
-            "quick_add_dialogs.rb" \
-            "environment.rb" \
-            "database_manager.rb" \
-            "ui_theme.rb" \
-            "res/layout/splash.xml" \
-            "res/drawable/bg_splash.xml" \
-            "res/drawable/ic_add.xml" \
-            "res/font/amiri.ttf" \
-            "META-INF/jruby.home"; do
-            if grep -Fq "$required" apk_entries.txt; then
-              echo "PASS: found $required"
-            else
-              echo "ERROR: missing $required from APK"
-              exit 1
-            fi
-          done
-
-          echo "CHECK 4/5: Kotlin, API 30 missing JDK APIs, and Ruboto shims DEX audit"
-          "$DEXDUMP" -f "$APK_OUT" > apk_dexdump.txt
-          if grep -Fq "Lkotlin/" apk_dexdump.txt; then
-            echo "ERROR: Kotlin classes detected in APK DEX:"
-            grep -F "Lkotlin/" apk_dexdump.txt | head -n 20 || true
+          grep -Fq "res/font/amiri.ttf" apk_entries.txt
+          if grep -qE '\.rb$|META-INF/jruby\.home' apk_entries.txt; then
+            echo "ERROR: Residual Ruby/JRuby files found inside APK!"
             exit 1
           fi
-          for shim in \
-            "Lorg/ruboto/invoke/SwitchPoint;" \
-            "Lorg/ruboto/invoke/Poly;" \
-            "Lorg/ruboto/invoke/VarHandle;" \
-            "Lorg/ruboto/compat/ClassValue;" \
-            "Lorg/ruboto/compat/Backports;"; do
-            if grep -Fq "Class descriptor  : '$shim'" apk_dexdump.txt; then
-              echo "PASS: DEX contains shim $shim"
-            else
-              echo "ERROR: DEX is missing required Android 11 shim $shim"
-              exit 1
-            fi
+
+          "$DEXDUMP" -f "$APK_OUT" > apk_dexdump.txt
+          if grep -qE "Lorg/ruboto/|Lorg/jruby/" apk_dexdump.txt; then
+            echo "ERROR: Residual Ruboto/JRuby classes found inside APK DEX!"
+            exit 1
+          fi
+          for required_cls in \
+            "Lcom/ruboto/android11/test/RubotoRubyTestActivity;" \
+            "Lcom/ruboto/android11/test/SectionStatusActivity;" \
+            "Lcom/ruboto/android11/test/SettingsActivity;" \
+            "Lcom/ruboto/android11/test/DiagnosticsActivity;" \
+            "Lcom/ruboto/android11/test/SavedRecordsActivity;" \
+            "Lcom/ruboto/android11/test/data/DatabaseManager;"; do
+            grep -Fq "Class descriptor  : '$required_cls'" apk_dexdump.txt
           done
+
+          KOTLIN_COUNT=$(grep -c "Lkotlin/" apk_dexdump.txt || true)
+          echo "INFO: Transitive Lkotlin/ class count from AndroidX dependencies: ${KOTLIN_COUNT}"
+
           rm -rf /tmp/apk_dex_check && mkdir -p /tmp/apk_dex_check
           unzip -q "$APK_OUT" 'classes*.dex' -d /tmp/apk_dex_check
           if "$DEXDUMP" -d /tmp/apk_dex_check/classes*.dex > /tmp/apk_dex_disasm.txt; then
             if grep -qE "Ljava/util/(Collection|List|ArrayList|Set);\.toArray:\(Ljava/util/function/IntFunction;" /tmp/apk_dex_disasm.txt; then
-              echo "ERROR: Un-desugared Java 11 Collection.toArray(IntFunction) found in APK DEX (would crash on Android 11 API 30)!"
+              echo "ERROR: Un-desugared Collection.toArray(IntFunction) found in APK DEX!"
               exit 1
             fi
-            for absent_api in \
-              "Ljava/lang/invoke/SwitchPoint;" \
-              "Ljava/lang/invoke/LambdaMetafactory;" \
-              "Ljava/lang/invoke/VarHandle;" \
-              "Ljava/lang/ClassValue;"; do
-              if grep -Fq "$absent_api" /tmp/apk_dex_disasm.txt; then
-                echo "ERROR: Unavailable Android 11 API referenced in APK DEX: $absent_api"
-                exit 1
-              fi
-            done
           fi
           rm -rf /tmp/apk_dex_check /tmp/apk_dex_disasm.txt
-          echo "PASS: no Kotlin, no un-desugared Collection.toArray(IntFunction), no missing API 30 JDK classes, and all Ruboto shims present."
+          echo "PASS: Pure Java 17 APK audit passed."
 
-          echo "CHECK 5/5: Final APK verification"
-          echo "APK verification passed cleanly."
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlIzzi-Java-Android11
+          path: AlIzzi-Java-Android11.apk
+          if-no-files-found: error
 
-      - name: Run real Android 11 (API 30) Emulator tests (JRuby, SQLite CRUD, launch & restart)
+      - name: Upload build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: java-build-failure-logs
+          path: |
+            gradle-build.log
+            apk_badging.txt
+            apk_certs.txt
+            apk_entries.txt
+            app/build/reports/
+            app/build/test-results/
+          if-no-files-found: ignore
+
+  emulator-api30-test:
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Android SDK (platform-tools)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android 11 (API 30) and Compile SDK 36
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-30" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0"
+
+      - name: Restore stable debug.keystore
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: ruboto2-stable-debug-keystore-v1
+
+      - name: Download built Debug APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: AlIzzi-Java-Android11
+          path: .
+
+      - name: Run real Android 11 (API 30) Emulator tests (SQLite CRUD, launch, restart, logcat)
         uses: reactivecircus/android-emulator-runner@v2
         timeout-minutes: 15
         with:
@@ -339,90 +226,47 @@ jobs:
           emulator-options: -no-window -no-snapshot-save -gpu swiftshader_indirect -no-audio -no-boot-anim
           script: |
             set -euo pipefail
+            chmod +x gradlew
             adb logcat -c
-            echo "=== 1. Running connectedDebugAndroidTest (JRuby init + real Android SQLite CRUD + persistence) ==="
+            echo "=== 1. Running connectedDebugAndroidTest ==="
             ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace 2>&1 | tee emulator-tests.log
 
-            echo "=== 2. Launching RubotoRubyTestActivity on Android 11 ==="
-            adb install -r Ruboto2-Android11-Test.apk
+            echo "=== 2. Installing and launching RubotoRubyTestActivity ==="
+            adb install -r AlIzzi-Java-Android11.apk
             adb shell am start -W -n com.ruboto.android11.test/.RubotoRubyTestActivity
-            sleep 5
+            sleep 3
             adb shell pidof com.ruboto.android11.test || {
               echo "ERROR: App process is not running after launch!"
               adb logcat -d > logcat-api30.txt
               exit 1
             }
 
-            echo "=== 3. Force-stopping and relaunching to verify DB persistence across restarts ==="
+            echo "=== 3. Force-stopping and relaunching to verify persistence ==="
             adb shell am force-stop com.ruboto.android11.test
             sleep 1
             adb shell am start -W -n com.ruboto.android11.test/.RubotoRubyTestActivity
-            sleep 4
+            sleep 3
             adb shell pidof com.ruboto.android11.test || {
               echo "ERROR: App process crashed after restart!"
               adb logcat -d > logcat-api30.txt
               exit 1
             }
 
-            echo "=== 4. Auditing logcat for FATAL EXCEPTION / ClassCastException / BootstrapMethodError ==="
+            echo "=== 4. Auditing logcat for fatal crashes ==="
             adb logcat -d > logcat-api30.txt
-            if grep -E "FATAL EXCEPTION|BootstrapMethodError|java\.lang\.ClassCastException.*SwitchPoint" logcat-api30.txt; then
+            if grep -E "FATAL EXCEPTION|AndroidRuntime.*com\.ruboto\.android11\.test" logcat-api30.txt; then
               echo "ERROR: Fatal runtime exception detected on Android 11 emulator!"
               exit 1
             fi
-            echo "PASS: Android 11 emulator launch, JRuby init, SQLite CRUD, restart persistence, and logcat audit succeeded."
+            echo "PASS: Emulator tests, launch, restart persistence, and logcat audit passed."
 
-      - name: Upload Ruboto2-Android11-Test APK artifact
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Ruboto2-Android11-Test
-          path: Ruboto2-Android11-Test.apk
-          if-no-files-found: error
-
-      - name: Print diagnostic logs on failure
-        if: failure()
-        run: |
-          echo "=== CI FAILURE DIAGNOSTICS ==="
-          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
-          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
-          java -version 2>&1 || true
-          sdkmanager --list_installed 2>&1 || true
-          ls -la debug.keystore app/build/outputs/apk/debug/ 2>&1 || true
-          if [ -d app/build/test-results ]; then
-            echo "=== TEST RESULT XMLS ==="
-            find app/build/test-results -name '*.xml' -exec head -n 80 {} + 2>&1 || true
-          fi
-          if [ -f gradle-build.log ]; then
-            echo "=== GRADLE BUILD LOG TAIL ==="
-            tail -n 120 gradle-build.log
-          fi
-          if [ -f emulator-tests.log ]; then
-            echo "=== EMULATOR TEST LOG TAIL ==="
-            tail -n 120 emulator-tests.log
-          fi
-          if [ -f logcat-api30.txt ]; then
-            echo "=== ANDROID 11 LOGCAT ERRORS ==="
-            grep -E "FATAL EXCEPTION|AndroidRuntime|Ruboto|JRuby|ClassCastException|BootstrapMethodError" logcat-api30.txt | tail -n 100 || true
-          fi
-
-      - name: Upload build and test logs on failure
+      - name: Upload emulator failure logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ruboto-build-failure-logs
+          name: emulator-api30-failure-logs
           path: |
-            ruboto-patch.log
-            jruby-core-classes.txt
-            gradle-build.log
             emulator-tests.log
             logcat-api30.txt
-            apk_badging.txt
-            apk_certs.txt
-            apk_entries.txt
-            app/build/reports/
-            app/build/test-results/
             app/build/outputs/androidTest-results/
-            app/build/outputs/logs/
-            build/reports/
           if-no-files-found: ignore

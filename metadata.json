@@ -1,6 +1,6 @@
 {
   "name": "Ruboto Ruby Test",
-  "description": "مشروع Ruboto 2 التجريبي المستقل لإثبات تشغيل Ruby وJRuby مع واجهات Android الأصلية وSQLite على Android 11 (API 30).",
+  "description": "تطبيق بقالة العزي للمواد الغذائية الأصلي بلغة Java 17 وAndroid SDK وXML وViewBinding وRecyclerView وSQLite على Android 11 (API 30) — بدون Ruboto أو JRuby أو Kotlin أو WebView.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

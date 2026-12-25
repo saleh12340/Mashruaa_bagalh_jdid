@@ -61,12 +61,12 @@ android {
 
   buildFeatures {
     buildConfig = true
+    viewBinding = true
   }
 
   sourceSets {
     named("main") {
       java.setSrcDirs(listOf("src/main/java"))
-      resources.setSrcDirs(listOf("src/main/resources"))
     }
   }
 
@@ -82,20 +82,7 @@ android {
         "META-INF/NOTICE.txt",
         "META-INF/INDEX.LIST",
         "META-INF/MANIFEST.MF",
-        "META-INF/maven/**",
-        "META-INF/services/javax.script.ScriptEngineFactory",
-        "META-INF/jruby.home/bin/**",
-        "META-INF/jruby.home/lib/ruby/gems/**",
-        "META-INF/jruby.home/lib/ruby/stdlib/org/bouncycastle/**",
-        "META-INF/jruby.home/lib/ruby/stdlib/rubygems/**",
-        "META-INF/jruby.home/lib/ruby/stdlib/rubygems.rb",
-        "META-INF/jruby.home/lib/ruby/stdlib/bundler/**",
-        "META-INF/jruby.home/lib/ruby/stdlib/bundler.rb",
-        "META-INF/jruby.home/lib/ruby/stdlib/jopenssl.jar",
-        "META-INF/jruby.home/lib/ruby/stdlib/jline/**",
-        "META-INF/jruby.home/lib/ruby/stdlib/libfixposix/**",
-        "META-INF/jruby.home/lib/ruby/stdlib/ffi/**",
-        "META-INF/jruby.home/lib/ruby/stdlib/syntax_suggest/**"
+        "META-INF/maven/**"
       )
     }
   }
@@ -108,7 +95,7 @@ android {
 
 dependencies {
   coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
-  implementation(fileTree(mapOf("dir" to "../libs", "include" to listOf("*.jar"))))
+  implementation(libs.androidx.recyclerview)
   testImplementation(libs.junit)
   androidTestImplementation("androidx.test:runner:1.6.2")
   androidTestImplementation("androidx.test.ext:junit:1.2.1")
