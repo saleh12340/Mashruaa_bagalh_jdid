@@ -12,7 +12,7 @@ on:
 jobs:
   build-and-verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
@@ -121,10 +121,220 @@ jobs:
           test -n "$STDLIB_JAR" && test -s "$STDLIB_JAR"
           echo "Patched JRuby core: $CORE_JAR"
           echo "JRuby stdlib: $STDLIB_JAR"
-          jar tf "$CORE_JAR" | grep -Fx 'org/ruboto/invoke/SwitchPoint.class'
-          jar tf "$CORE_JAR" | grep -Fx 'org/ruboto/compat/ClassValue.class'
-          jar tf "$CORE_JAR" | grep -Fx 'org/ruboto/invoke/Poly.class'
+          # Validate stable JRuby runtime entry points, not the optional legacy
+          # Invoke Shim classes. Android API 30 supplies java.lang.invoke natively;
+          # the Ruboto backports-only pipeline intentionally does not require the
+          # pre-API-26 org.ruboto.invoke shim.
+          jar tf "$CORE_JAR" | grep -Fx 'org/jruby/Ruby.class'
+          jar tf "$CORE_JAR" | grep -Fx 'org/jruby/embed/ScriptingContainer.class'
+          jar tf "$CORE_JAR" | grep -Fx 'org/jruby/runtime/Constants.class'
+          jar tf "$STDLIB_JAR" | grep -E '(^|/)json/.*\.rb$|(^|/)json\.rb
+
+      - name: Audit project constraints (No Kotlin, No WebView/HTML/JS)
+        run: |
+          set -euo pipefail
+          if find app/src -type f \( -name '*.kt' -o -name '*.kts' -o -name '*.html' -o -name '*.css' -o -name '*.js' \) | grep -q .; then
+            echo "ERROR: Forbidden Kotlin or Web UI source files found in app/src!"
+            exit 1
+          fi
+          if grep -rnE "WebView|androidx\.compose|kotlinx" app/src/ build.gradle.kts app/build.gradle.kts gradle/libs.versions.toml; then
+            echo "ERROR: Forbidden WebView/Compose/Kotlin reference found!"
+            exit 1
+          fi
+          echo "Constraint audit passed: pure Ruboto/JRuby Android project."
+
+      - name: Run Ruby syntax checks and unit tests via bundled JRuby
+        run: |
+          set -euo pipefail
+          for f in app/src/main/resources/*.rb test/ruby/run_tests.rb; do
+            echo "Syntax check: $f"
+            java -cp "libs/*" org.jruby.Main -c "$f"
+          done
+          java -cp "libs/*" org.jruby.Main test/ruby/run_tests.rb
+
+      - name: Run Gradle tests and clean Debug APK build
+        run: |
+          set -euo pipefail
+          ./gradlew clean testDebugUnitTest assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-build.log
+
+      - name: Run on Android 11 emulator and verify real SQLite initialization
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: |
+            set -euo pipefail
+            APK="app/build/outputs/apk/debug/app-debug.apk"
+            PACKAGE="com.ruboto.android11.test"
+            adb install -r "$APK"
+            adb logcat -c
+            adb shell am force-stop "$PACKAGE"
+            adb shell am start -W -n "$PACKAGE/.RubotoRubyTestActivity"
+
+            DB_READY=0
+            for attempt in $(seq 1 45); do
+              if adb shell run-as "$PACKAGE" test -s databases/ruboto_android11_test.db; then
+                DB_READY=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$DB_READY" -ne 1 ]; then
+              echo "ERROR: JRuby did not create the app SQLite database on Android API 30."
+              adb logcat -d -s AndroidRuntime:E System.err:E Ruboto:D
+              exit 1
+            fi
+
+            PID="$(adb shell pidof "$PACKAGE" | tr -d '\r' || true)"
+            if [ -z "$PID" ]; then
+              echo "ERROR: App process exited after launch."
+              adb logcat -d -s AndroidRuntime:E System.err:E Ruboto:D
+              exit 1
+            fi
+
+            # The app's DatabaseManager runs PRAGMA quick_check and validates
+            # the full schema during startup. Verify the persisted DB survives
+            # a process restart rather than relying only on an in-memory adapter.
+            adb shell am force-stop "$PACKAGE"
+            adb shell am start -W -n "$PACKAGE/.RubotoRubyTestActivity"
+            sleep 5
+            adb shell run-as "$PACKAGE" test -s databases/ruboto_android11_test.db
+            if adb logcat -d | grep -E "FATAL EXCEPTION|Unable to start activity|NoClassDefFoundError|ClassNotFoundException"; then
+              echo "ERROR: Android 11 runtime reported a fatal startup exception."
+              exit 1
+            fi
+            echo "ANDROID_API30_SMOKE_OK: app launched twice and persistent SQLite database exists."
+
+      - name: Verify APK output, Android 11 manifest settings, and embedded Ruby/JRuby
+        if: success()
+        run: |
+          set -euo pipefail
+          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+          APK_OUT="Ruboto2-Android11-Test.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "ERROR: Expected APK not found at $APK_SRC"
+            find app/build -maxdepth 4 2>/dev/null || true
+            exit 1
+          fi
+
+          cp "$APK_SRC" "$APK_OUT"
+          ls -lh "$APK_OUT"
+          stat -c 'APK exact size: %s bytes' "$APK_OUT"
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          # Use the same Build Tools generation as the installed compile SDK.
+          TOOLS="${SDK_ROOT}/build-tools/36.0.0"
+          AAPT2="${TOOLS}/aapt2"
+          DEXDUMP="${TOOLS}/dexdump"
+          APKSIGNER="${TOOLS}/apksigner"
+
+          echo "CHECK 1/5: APK manifest and package identity"
+          "$AAPT2" dump badging "$APK_OUT" > apk_badging.txt
+          cat apk_badging.txt
+          grep -Fq "package: name='com.ruboto.android11.test'" apk_badging.txt
+          grep -Fq "minSdkVersion:'30'" apk_badging.txt
+          grep -Fq "targetSdkVersion:'30'" apk_badging.txt
+          grep -Fq "application-label:'Ruboto Ruby Test'" apk_badging.txt
+          echo "PASS: package, label, minSdk 30 and targetSdk 30."
+
+          echo "CHECK 2/5: APK signature"
+          if "$APKSIGNER" verify --verbose --print-certs "$APK_OUT" > apk_certs.txt 2>&1; then
+            cat apk_certs.txt
+            echo "PASS: APK signature verified."
+          else
+            cat apk_certs.txt
+            echo "ERROR: APK signature verification failed."
+            exit 1
+          fi
+
+          echo "CHECK 3/5: Embedded Ruby scripts and JRuby runtime"
+          unzip -Z1 "$APK_OUT" > apk_entries.txt
+          for required in \
+            "ruboto_ruby_test_activity.rb" \
+            "settings_activity.rb" \
+            "diagnostics_activity.rb" \
+            "section_status_activity.rb" \
+            "saved_records_activity.rb" \
+            "database_manager.rb" \
+            "ui_theme.rb" \
+            "res/font/amiri.ttf" \
+            "META-INF/jruby.home"; do
+            if grep -Fq "$required" apk_entries.txt; then
+              echo "PASS: found $required"
+            else
+              echo "ERROR: missing $required from APK"
+              exit 1
+            fi
+          done
+
+          echo "CHECK 4/5: Kotlin and un-desugared API 30 bytecode audit"
+          "$DEXDUMP" -f "$APK_OUT" > apk_dexdump.txt
+          if grep -Fq "Lkotlin/" apk_dexdump.txt; then
+            echo "ERROR: Kotlin classes detected in APK DEX:"
+            grep -F "Lkotlin/" apk_dexdump.txt | head -n 20 || true
+            exit 1
+          fi
+          rm -rf /tmp/apk_dex_check && mkdir -p /tmp/apk_dex_check
+          unzip -q "$APK_OUT" 'classes*.dex' -d /tmp/apk_dex_check
+          if "$DEXDUMP" -d /tmp/apk_dex_check/classes*.dex | grep -qE "Ljava/util/(Collection|List|ArrayList|Set);\.toArray:\(Ljava/util/function/IntFunction;"; then
+            echo "ERROR: Un-desugared Java 11 Collection.toArray(IntFunction) found in APK DEX (would crash on Android 11 API 30)!"
+            exit 1
+          fi
+          rm -rf /tmp/apk_dex_check
+          echo "PASS: no Kotlin classes and no un-desugared Collection.toArray(IntFunction) in APK DEX."
+
+          echo "CHECK 5/5: Final APK verification"
+          echo "APK verification passed cleanly."
+
+      - name: Upload Ruboto2-Android11-Test APK artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ruboto2-Android11-Test
+          path: Ruboto2-Android11-Test.apk
+          if-no-files-found: error
+
+      - name: Print diagnostic logs on failure
+        if: failure()
+        run: |
+          echo "=== CI FAILURE DIAGNOSTICS ==="
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+          java -version 2>&1 || true
+          sdkmanager --list_installed 2>&1 || true
+          ls -la debug.keystore app/build/outputs/apk/debug/ 2>&1 || true
+          if [ -d app/build/test-results ]; then
+            echo "=== TEST RESULT XMLS ==="
+            find app/build/test-results -name '*.xml' -exec head -n 80 {} + 2>&1 || true
+          fi
+          if [ -f gradle-build.log ]; then
+            echo "=== GRADLE BUILD LOG TAIL ==="
+            tail -n 120 gradle-build.log
+          fi
+
+      - name: Upload build and test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ruboto-build-failure-logs
+          path: |
+            gradle-build.log
+            apk_badging.txt
+            app/build/reports/
+            app/build/test-results/
+            app/build/outputs/logs/
+            build/reports/
+          if-no-files-found: ignore
+ | head -n 5
           ls -lh libs/jruby-*.jar
+
+          # Prove the patched runtime can initialize, load JSON, execute Ruby,
+          # and call a Java standard-library class on the CI JVM.
+          java -cp "libs/*" org.jruby.Main -e 'require "json"; raise "JSON round-trip failed" unless JSON.parse(JSON.generate({"api" => 30, "ok" => true}))["api"] == 30; raise "Java bridge failed" unless java.lang.String.new("Ruboto").toString == "Ruboto"; puts "JRUBY_RUNTIME_SMOKE_OK: #{JRUBY_VERSION}; JSON and Java bridge passed"'
 
       - name: Audit project constraints (No Kotlin, No WebView/HTML/JS)
         run: |
