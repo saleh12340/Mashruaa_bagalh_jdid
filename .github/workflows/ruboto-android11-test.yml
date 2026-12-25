@@ -12,7 +12,7 @@ on:
 jobs:
   build-and-verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
@@ -163,24 +163,53 @@ jobs:
           fi
           echo "Constraint audit passed: pure Ruboto/JRuby Android project."
 
-      - name: Run Ruby syntax checks and unit tests via bundled JRuby
+      - name: Run Ruby syntax checks and unit tests (Host JVM stock JRuby + Android-patched smoke check)
         run: |
           set -euo pipefail
-          # Ruboto 2 rewrites java.lang.invoke.* inside jruby-core to org.ruboto.invoke.*
-          # for Android compatibility. Running the Android-patched JAR on JDK 21 with
-          # JRuby's default JIT/invokedynamic mode triggers BootstrapMethodError because
-          # JVM bootstrap linkage passes java.lang.invoke.MethodHandles$Lookup / MethodType
-          # to signatures rewritten to org.ruboto.invoke.*. Mirror JRubyAdapter.java flags.
+          # Ruboto 2 patches libs/jruby-core-*.jar for Android 11 (minSdk=30):
+          #  1) Rewrites java.lang.invoke.* -> org.ruboto.invoke.*
+          #  2) Replaces SwitchPointInvalidator.getData() with a lightweight Object sentinel
+          #     because Android lacks java.lang.invoke.SwitchPoint.
+          # Running that Android-patched JAR on JDK 21 with JIT/invokedynamic triggers:
+          #  - BootstrapMethodError (MethodHandles$Lookup / MethodType mismatch)
+          #  - ClassCastException at InvokeSite.java:805 (Object cannot be cast to SwitchPoint)
+          #
+          # Properly separate environments WITHOUT modifying libs/ or weakening tests:
+          #  (A) Host JVM pure Ruby suite runs on UNPATCHED stock JRuby of the exact same
+          #      version from the jruby-jars gem installed by Ruboto (never bundled in APK).
+          #  (B) Android-patched libs/jruby-*.jar is smoke-tested with the exact runtime
+          #      flags configured in JRubyAdapter.java (compile.mode=OFF, indy=false).
+          CORE_JAR="$(find libs -maxdepth 1 -name 'jruby-core-*.jar' -print -quit)"
+          JRUBY_VER="$(basename "$CORE_JAR" | sed -E 's/^jruby-core-(.+)\.jar$/\1/')"
+          echo "Detected JRuby version from libs/: $JRUBY_VER"
+
+          HOST_JRUBY_DIR="$RUNNER_TEMP/jruby-jvm"
+          rm -rf "$HOST_JRUBY_DIR" && mkdir -p "$HOST_JRUBY_DIR"
+          JRUBY_GEM_DIR="$(JRUBY_VER="$JRUBY_VER" ruby -e 'spec = Gem::Specification.find_by_name("jruby-jars", ENV["JRUBY_VER"]); puts spec.full_gem_path' 2>/dev/null || true)"
+          if [ -n "$JRUBY_GEM_DIR" ] && [ -d "$JRUBY_GEM_DIR/lib" ] && ls "$JRUBY_GEM_DIR"/lib/jruby-*.jar >/dev/null 2>&1; then
+            echo "Using unpatched stock JRuby JARs from jruby-jars $JRUBY_VER gem: $JRUBY_GEM_DIR/lib"
+            cp "$JRUBY_GEM_DIR"/lib/jruby-*.jar "$HOST_JRUBY_DIR/"
+          else
+            echo "Downloading unpatched stock JRuby $JRUBY_VER JARs from Maven Central for host JVM tests..."
+            curl -fsSL "https://repo1.maven.org/maven2/org/jruby/jruby-core/${JRUBY_VER}/jruby-core-${JRUBY_VER}.jar" -o "$HOST_JRUBY_DIR/jruby-core-${JRUBY_VER}.jar"
+            curl -fsSL "https://repo1.maven.org/maven2/org/jruby/jruby-stdlib/${JRUBY_VER}/jruby-stdlib-${JRUBY_VER}.jar" -o "$HOST_JRUBY_DIR/jruby-stdlib-${JRUBY_VER}.jar"
+          fi
+          ls -lh "$HOST_JRUBY_DIR"
+
+          echo "=== (A) Pure Ruby syntax checks & tests on UNPATCHED host JVM JRuby $JRUBY_VER ==="
+          for f in app/src/main/resources/*.rb test/ruby/run_tests.rb; do
+            echo "Syntax check: $f"
+            java -cp "$HOST_JRUBY_DIR/*" org.jruby.Main -c "$f"
+          done
+          java -cp "$HOST_JRUBY_DIR/*" org.jruby.Main test/ruby/run_tests.rb
+
+          echo "=== (B) Android-patched libs/jruby-*.jar verification with JRubyAdapter.java flags ==="
           JRUBY_ANDROID_OPTS=(
             "-Djruby.compile.mode=OFF"
             "-Djruby.compile.invokedynamic=false"
             "-Djruby.fiber.vthread=false"
             "-Djruby.invokedynamic.handles=true"
           )
-          for f in app/src/main/resources/*.rb test/ruby/run_tests.rb; do
-            echo "Syntax check: $f"
-            java "${JRUBY_ANDROID_OPTS[@]}" -cp "libs/*" org.jruby.Main -c "$f"
-          done
           java "${JRUBY_ANDROID_OPTS[@]}" -cp "libs/*" org.jruby.Main test/ruby/run_tests.rb
 
       - name: Run Gradle tests and clean Debug APK build
@@ -299,6 +328,50 @@ jobs:
           echo "CHECK 5/5: Final APK verification"
           echo "APK verification passed cleanly."
 
+      - name: Run real Android 11 (API 30) Emulator tests (JRuby, SQLite CRUD, launch & restart)
+        uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 15
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          profile: Nexus 5X
+          emulator-options: -no-window -no-snapshot-save -gpu swiftshader_indirect -no-audio -no-boot-anim
+          script: |
+            set -euo pipefail
+            adb logcat -c
+            echo "=== 1. Running connectedDebugAndroidTest (JRuby init + real Android SQLite CRUD + persistence) ==="
+            ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace 2>&1 | tee emulator-tests.log
+
+            echo "=== 2. Launching RubotoRubyTestActivity on Android 11 ==="
+            adb install -r Ruboto2-Android11-Test.apk
+            adb shell am start -W -n com.ruboto.android11.test/.RubotoRubyTestActivity
+            sleep 5
+            adb shell pidof com.ruboto.android11.test || {
+              echo "ERROR: App process is not running after launch!"
+              adb logcat -d > logcat-api30.txt
+              exit 1
+            }
+
+            echo "=== 3. Force-stopping and relaunching to verify DB persistence across restarts ==="
+            adb shell am force-stop com.ruboto.android11.test
+            sleep 1
+            adb shell am start -W -n com.ruboto.android11.test/.RubotoRubyTestActivity
+            sleep 4
+            adb shell pidof com.ruboto.android11.test || {
+              echo "ERROR: App process crashed after restart!"
+              adb logcat -d > logcat-api30.txt
+              exit 1
+            }
+
+            echo "=== 4. Auditing logcat for FATAL EXCEPTION / ClassCastException / BootstrapMethodError ==="
+            adb logcat -d > logcat-api30.txt
+            if grep -E "FATAL EXCEPTION|BootstrapMethodError|java\.lang\.ClassCastException.*SwitchPoint" logcat-api30.txt; then
+              echo "ERROR: Fatal runtime exception detected on Android 11 emulator!"
+              exit 1
+            fi
+            echo "PASS: Android 11 emulator launch, JRuby init, SQLite CRUD, restart persistence, and logcat audit succeeded."
+
       - name: Upload Ruboto2-Android11-Test APK artifact
         if: success()
         uses: actions/upload-artifact@v4
@@ -324,6 +397,14 @@ jobs:
             echo "=== GRADLE BUILD LOG TAIL ==="
             tail -n 120 gradle-build.log
           fi
+          if [ -f emulator-tests.log ]; then
+            echo "=== EMULATOR TEST LOG TAIL ==="
+            tail -n 120 emulator-tests.log
+          fi
+          if [ -f logcat-api30.txt ]; then
+            echo "=== ANDROID 11 LOGCAT ERRORS ==="
+            grep -E "FATAL EXCEPTION|AndroidRuntime|Ruboto|JRuby|ClassCastException|BootstrapMethodError" logcat-api30.txt | tail -n 100 || true
+          fi
 
       - name: Upload build and test logs on failure
         if: failure()
@@ -334,11 +415,14 @@ jobs:
             ruboto-patch.log
             jruby-core-classes.txt
             gradle-build.log
+            emulator-tests.log
+            logcat-api30.txt
             apk_badging.txt
             apk_certs.txt
             apk_entries.txt
             app/build/reports/
             app/build/test-results/
+            app/build/outputs/androidTest-results/
             app/build/outputs/logs/
             build/reports/
           if-no-files-found: ignore
