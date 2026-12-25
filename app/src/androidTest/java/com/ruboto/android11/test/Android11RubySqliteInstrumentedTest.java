@@ -24,9 +24,11 @@ public class Android11RubySqliteInstrumentedTest {
         JRubyAdapter.put("ANDROID_INSTRUMENTATION_CONTEXT", context);
 
         Object result = JRubyAdapter.runScriptlet(
-                "require 'json'\n" +
                 "require 'database_manager'\n" +
-                "raise 'JSON runtime failed' unless JSON.parse(JSON.generate({'api' => 30}))['api'] == 30\n" +
+                "json = Java::org.json.JSONObject.new\n" +
+                "json.put('api', 30)\n" +
+                "parsed_json = Java::org.json.JSONObject.new(json.toString)\n" +
+                "raise 'Android org.json parse/serialize failed' unless parsed_json.getInt('api') == 30\n" +
                 "raise 'Java bridge failed' unless java.lang.String.new('Android11').toString == 'Android11'\n" +
                 "db = DatabaseManager.new(ANDROID_INSTRUMENTATION_CONTEXT)\n" +
                 "integrity = db.integrity_check\n" +
