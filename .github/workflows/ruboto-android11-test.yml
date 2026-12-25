@@ -172,6 +172,9 @@ jobs:
           disable-animations: true
           script: |
             set -euo pipefail
+            # Instrumentation test initializes the real JRuby runtime in the
+            # Android process and performs real SQLite insert/read/update checks.
+            ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace
             APK="app/build/outputs/apk/debug/app-debug.apk"
             PACKAGE="com.ruboto.android11.test"
             adb install -r "$APK"
