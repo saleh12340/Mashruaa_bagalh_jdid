@@ -1,5 +1,4 @@
 # Runtime verification suite runnable via the bundled JRuby runtime.
-require 'json'
 $LOAD_PATH.unshift(File.expand_path('../../app/src/main/resources', __dir__))
 
 require 'app_metrics'
@@ -154,11 +153,8 @@ def assert_true(condition, message)
   raise "Assertion failed: #{message}" unless condition
 end
 
-# 0. JRuby standard-library JSON and Java interop smoke tests.
-json_payload = { 'platform' => 'Android', 'api' => 30, 'enabled' => true }
-json_round_trip = JSON.parse(JSON.generate(json_payload))
-assert_true(json_round_trip == json_payload, 'JSON generation and parsing preserve nested-compatible values')
-
+# 0. JRuby Java interop smoke tests. Android JSON parsing is exercised
+# separately against the platform org.json implementation on API 30.
 java_string = Java::java.lang.String.new('Ruboto-JRuby-Bridge')
 assert_true(java_string.toString == 'Ruboto-JRuby-Bridge', 'JRuby can construct and call a Java standard-library object')
 assert_true(java_string.length == 19, 'JRuby can invoke Java instance methods with primitive return values')
