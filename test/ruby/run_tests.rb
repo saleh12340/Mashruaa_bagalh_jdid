@@ -1,4 +1,5 @@
-# Pure Ruby verification suite runnable via JRuby without an Android device.
+# Runtime verification suite runnable via the bundled JRuby runtime.
+require 'json'
 $LOAD_PATH.unshift(File.expand_path('../../app/src/main/resources', __dir__))
 
 require 'app_metrics'
@@ -152,6 +153,15 @@ end
 def assert_true(condition, message)
   raise "Assertion failed: #{message}" unless condition
 end
+
+# 0. JRuby standard-library JSON and Java interop smoke tests.
+json_payload = { 'platform' => 'Android', 'api' => 30, 'enabled' => true }
+json_round_trip = JSON.parse(JSON.generate(json_payload))
+assert_true(json_round_trip == json_payload, 'JSON generation and parsing preserve nested-compatible values')
+
+java_string = Java::java.lang.String.new('Ruboto-JRuby-Bridge')
+assert_true(java_string.toString == 'Ruboto-JRuby-Bridge', 'JRuby can construct and call a Java standard-library object')
+assert_true(java_string.length == 19, 'JRuby can invoke Java instance methods with primitive return values')
 
 # 1. AppMetrics tests
 AppMetrics.reset_for_test!
